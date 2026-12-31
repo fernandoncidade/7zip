@@ -559,7 +559,9 @@ static void x86_Filter4(Byte *data, size_t size, UInt32 processedSize4, UInt32 t
 
 
 CDecoder::CDecoder() throw():
+    _pos(0),
     _win(NULL),
+    _overDict(false),
     _isUncompressedBlock(false),
     _skipByte(false),
     _keepHistory(false),
@@ -1476,6 +1478,8 @@ HRESULT CDecoder::Code_WithExceedReadWrite(const Byte *inData, size_t inSize, UI
 
 HRESULT CDecoder::SetParams2(unsigned numDictBits) throw()
 {
+  _pos = 0;
+  _overDict = false;
   if (numDictBits < kNumDictBits_Min ||
       numDictBits > kNumDictBits_Max)
     return E_INVALIDARG;

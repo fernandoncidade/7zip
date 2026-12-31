@@ -441,7 +441,7 @@ class CTmpProcessInfoRelease
   CTmpProcessInfo *_tmpProcessInfo;
 public:
   bool _needDelete;
-  CTmpProcessInfoRelease(CTmpProcessInfo &tpi):
+  CTmpProcessInfoRelease(CTmpProcessInfo &tpi Z7_lifetimebound):
       _tmpProcessInfo(&tpi), _needDelete(true) {}
   ~CTmpProcessInfoRelease()
   {
@@ -864,34 +864,109 @@ void CPanel::OpenFolderExternal(unsigned index)
 }
 
 
-bool CPanel::IsVirus_Message(const UString &name)
+bool CPanel::IsVirus_Message(const UString &name0)
 {
-  UString name2;
-
   const wchar_t cRLO = (wchar_t)0x202E;
   bool isVirus = false;
-  bool isSpaceError = false;
-  name2 = name;
-  
-  if (name2.Find(cRLO) >= 0)
+
+  UString name = name0;
+  if (name.Find(cRLO) >= 0)
   {
     const UString badString(cRLO);
-    name2.Replace(badString, L"[RLO]");
+    name.Replace(badString, L"[RLO]");
     isVirus = true;
   }
+
+  UString name2;
+  bool isSpaceError = false;
   {
-    const wchar_t * const kVirusSpaces = L"     ";
-    // const unsigned kNumSpaces = strlen(kVirusSpaces);
-    for (;;)
+    unsigned numSpaces = 0;
+    for (unsigned i = 0; i < name.Len(); i++)
     {
-      int pos = name2.Find(kVirusSpaces);
-      if (pos < 0)
-        break;
-      isVirus = true;
-      isSpaceError = true;
-      name2.Replace(kVirusSpaces, L" ");
+      const wchar_t c = name[i];
+      switch (c)
+      {
+        // Visible Whitespace & Blank Characters (Non-Zero Width)
+        case 0x0009: // Horizontal Tab ('\t')
+        case 0x0020: // Space (' ')
+        case 0x00A0: // Non-Breaking Space
+        case 0x115F: // Hangul Choseong Filler
+        case 0x1160: // Hangul Jungseong Filler
+        case 0x2000: // En Quad
+        case 0x2001: // Em Quad
+        case 0x2002: // En Space
+        case 0x2003: // Em Space
+        case 0x2004: // Three-Per-Em Space
+        case 0x2005: // Four-Per-Em Space
+        case 0x2006: // Six-Per-Em Space
+        case 0x2007: // Figure Space
+        case 0x2008: // Punctuation Space
+        case 0x2009: // Thin Space
+        case 0x200A: // Hair Space
+        case 0x202F: // Narrow Non-Breaking Space
+        case 0x205F: // Medium Mathematical Space
+        case 0x2800: // Braille Pattern Blank
+        case 0x3000: // Ideographic Space
+        case 0x3164: // Hangul Filler
+        case 0xFFA0: // Halfwidth Hangul Filler
+          
+        // Line Breaks & Vertical Spacing Control Characters
+        case 0x000A: // Line Feed (\n)
+        case 0x000B: // Vertical Tab (\v)
+        case 0x000C: // Form Feed (\f)
+        case 0x000D: // Carriage Return (\r)
+        case 0x0085: // Next Line (NEL)
+        case 0x2028: // Line Separator (LS)
+        case 0x2029: // Paragraph Separator (PS)
+
+        // Zero-Width Spaces & Joiners
+        case 0x200B:  // Zero Width Space (ZWSP)
+        case 0x200C:  // Zero Width Non-Joiner (ZWNJ)
+        case 0x200D:  // Zero Width Joiner (ZWJ)
+        case 0x2060:  // Word Joiner (WJ)
+        case 0xFEFF:  // Zero Width No-Break Space (ZWNBSP / BOM)
+          
+        // Invisible Mathematical Operators
+        case 0x2061:  // Function Application
+        case 0x2062:  // Invisible Times
+        case 0x2063:  // Invisible Separator
+        case 0x2064:  // Invisible Plus
+          
+        // Bidirectional (BiDi) Control Characters
+        case 0x061C:  // Arabic Letter Mark (ALM)
+        case 0x200E:  // Left-To-Right Mark (LRM)
+        case 0x200F:  // Right-To-Left Mark (RLM)
+        case 0x202A:  // Left-To-Right Embedding (LRE)
+        case 0x202B:  // Right-To-Left Embedding (RLE)
+        case 0x202C:  // Pop Directional Formatting (PDF)
+        case 0x202D:  // Left-To-Right Override (LRO)
+        case 0x202E:  // Right-To-Left Override (RLO)
+        case 0x2066:  // Left-To-Right Isolate (LRI)
+        case 0x2067:  // Right-To-Left Isolate (RLI)
+        case 0x2068:  // First Strong Isolate (FSI)
+        case 0x2069:  // Pop Directional Isolate (PDI)
+          
+        // Other Invisible Separators & Soft Hyphen
+        case 0x00AD:  // Soft Hyphen (SHY)
+        case 0x034F:  // Combining Grapheme Joiner (CGJ)
+        case 0x180E:  // Mongolian Vowel Separator (MVS)
+          
+          numSpaces++;
+          break;
+        default:
+          numSpaces = 0;
+          break;
+      }
+      if (numSpaces <= 1)
+        name2 += c;
+      if (numSpaces >= 5)
+      {
+        isVirus = true;
+        isSpaceError = true;
+      }
     }
   }
+  
 
   #ifdef _WIN32
   {
@@ -935,7 +1010,7 @@ bool CPanel::IsVirus_Message(const UString &name)
     }
   }
 
-  UString name3 = name;
+  UString name3 = name0;
   name3.Replace(L'\n', L'_');
   name2.Replace(L'\n', L'_');
 

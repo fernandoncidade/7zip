@@ -837,6 +837,12 @@ Z7_COM7F_IMF(COutFileStream::Seek(Int64 offset, UInt32 seekOrigin, UInt64 *newPo
   const bool result = File.Seek(offset, seekOrigin, realNewPosition);
   if (newPosition)
     *newPosition = realNewPosition;
+  if (result && seekOrigin == STREAM_SEEK_CUR && offset)
+  {
+    ProcessedSize += (UInt64)offset;
+    // ThereWasSeekOperation = true;
+    // if (MaxPosition < ProcessedSize) MaxPosition = ProcessedSize;
+  }
   return ConvertBoolToHRESULT(result);
   
   #else
@@ -846,6 +852,12 @@ Z7_COM7F_IMF(COutFileStream::Seek(Int64 offset, UInt32 seekOrigin, UInt64 *newPo
     return GetLastError_HRESULT();
   if (newPosition)
     *newPosition = (UInt64)res;
+  if (seekOrigin == STREAM_SEEK_CUR && offset)
+  {
+    ProcessedSize += (UInt64)offset;
+    // ThereWasSeekOperation = true;
+    // if (MaxPosition < ProcessedSize) MaxPosition = ProcessedSize;
+  }
   return S_OK;
   
   #endif
@@ -882,7 +894,7 @@ Z7_COM7F_IMF(CStdOutFileStream::Write(const void *data, UInt32 size, UInt32 *pro
 
   UInt32 realProcessedSize;
   BOOL res = TRUE;
-  if (size > 0)
+  if (size)
   {
     // Seems that Windows doesn't like big amounts writing to stdout.
     // So we limit portions by 32KB.
@@ -892,8 +904,8 @@ Z7_COM7F_IMF(CStdOutFileStream::Write(const void *data, UInt32 size, UInt32 *pro
     res = ::WriteFile(GetStdHandle(STD_OUTPUT_HANDLE),
         data, sizeTemp, (DWORD *)&realProcessedSize, NULL);
     _size += realProcessedSize;
-    size -= realProcessedSize;
-    data = (const void *)((const Byte *)data + realProcessedSize);
+    // size -= realProcessedSize;
+    // data = (const void *)((const Byte *)data + realProcessedSize);
     if (processedSize)
       *processedSize += realProcessedSize;
   }

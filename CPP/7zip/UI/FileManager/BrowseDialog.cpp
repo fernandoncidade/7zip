@@ -548,8 +548,8 @@ static int CALLBACK CompareItems2(LPARAM lParam1, LPARAM lParam2, LPARAM lpData)
   return ((CBrowseDialog *)lpData)->CompareItems(lParam1, lParam2);
 }
 
-wchar_t *Browse_ConvertSizeToString(UInt64 v, wchar_t *s);
-wchar_t *Browse_ConvertSizeToString(UInt64 v, wchar_t *s)
+wchar_t *Browse_ConvertSizeToString(UInt64 v, wchar_t *s Z7_lifetimebound);
+wchar_t *Browse_ConvertSizeToString(UInt64 v, wchar_t *s Z7_lifetimebound)
 {
   char c = 0;
        if (v >= ((UInt64)10000 << 20)) { v >>= 30; c = 'G'; }
@@ -678,7 +678,7 @@ HRESULT CBrowseDialog::Reload(const UString &pathPrefix, const UString &selected
     item.iItem = (int)index;
     const CFileInfo &fi = _files[i];
     const UString name = fs2us(fi.Name);
-    if (!selectedName.IsEmpty() && CompareFileNames(name, selectedName) == 0)
+    if (!selectedName.IsEmpty() && AreEqual_FilePaths_UString(name, selectedName))
       cursorIndex = (int)index;
     item.mask = LVIF_TEXT | LVIF_PARAM | LVIF_IMAGE;
     unsigned subItem = 0;

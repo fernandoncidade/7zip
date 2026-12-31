@@ -42,7 +42,7 @@ using namespace NWindows;
 using namespace NFile;
 using namespace NDir;
 
-static const char * const kCantAutoRename = "Cannot create file with auto name";
+static const char * const kCantAutoRename = "Cannot generate a filename for automatic renaming";
 static const char * const kCantRenameFile = "Cannot rename existing file";
 static const char * const kCantDeleteOutputFile = "Cannot delete output file";
 static const char * const kCantDeleteOutputDir = "Cannot delete output folder";
@@ -55,8 +55,8 @@ static const char * const kCantSetFileLen = "Cannot set length for output file";
 static const char * const kCantCreateHardLink = "Cannot create hard link";
 static const char * const kCantCreateSymLink = "Cannot create symbolic link";
 static const char * const k_HardLink_to_SymLink_Ignored = "Hard link to symbolic link was ignored";
-static const char * const k_CantDelete_File_for_SymLink = "Cannot delete file for symbolic link creation";
-static const char * const k_CantDelete_Dir_for_SymLink = "Cannot delete directory for symbolic link creation";
+static const char * const k_CantDelete_File_for_Link = "Cannot delete the placeholder file for creating a link file";
+// static const char * const k_CantDelete_Dir_for_SymLink = "Cannot to delete the directory for creating a link file";
 #endif
 
 static const unsigned k_LinkDataSize_LIMIT = 1 << 12;
@@ -161,7 +161,9 @@ static const char * const k_ZoneId_StreamName_With_Colon_Prefix = ":Zone.Identif
 
 bool Is_ZoneId_StreamName(const wchar_t *s)
 {
-  return StringsAreEqualNoCase_Ascii(s, k_ZoneId_StreamName_With_Colon_Prefix + 1);
+  UString s2 = s;
+  Correct_AltStream_Name(s2);
+  return StringsAreEqualNoCase_Ascii(s2, k_ZoneId_StreamName_With_Colon_Prefix + 1);
 }
 
 void ReadZoneFile_Of_BaseFile(CFSTR fileName, CByteBuffer &buf)
@@ -358,31 +360,25 @@ void CArchiveExtractCallback::Init(
   _folderArchiveExtractCallback2.Release();
   _extractCallback2.QueryInterface(IID_IFolderArchiveExtractCallback2, &_folderArchiveExtractCallback2);
 
-  #ifndef Z7_SFX
-
+#ifndef Z7_SFX
+  _baseParentFolder = (UInt32)(Int32)-1;
+  _use_baseParentFolder_mode = false;
   ExtractToStreamCallback.Release();
   _extractCallback2.QueryInterface(IID_IFolderExtractToStreamCallback, &ExtractToStreamCallback);
   if (ExtractToStreamCallback)
   {
     Int32 useStreams = 0;
-    if (ExtractToStreamCallback->UseExtractToStream(&useStreams) != S_OK)
-      useStreams = 0;
-    if (useStreams == 0)
+    if (ExtractToStreamCallback->UseExtractToStream(&useStreams) != S_OK
+        || useStreams == 0)
       ExtractToStreamCallback.Release();
   }
-  
-  #endif
+#endif
 
   LocalProgressSpec->Init(extractCallback2, true);
   LocalProgressSpec->SendProgress = false;
  
   _removePathParts = removePathParts;
   _removePartsForAltStreams = removePartsForAltStreams;
-
-  #ifndef Z7_SFX
-  _baseParentFolder = (UInt32)(Int32)-1;
-  _use_baseParentFolder_mode = false;
-  #endif
 
   _arc = arc;
   _dirPathPrefix = directoryPath;
@@ -464,21 +460,16 @@ void CArchiveExtractCallback::CreateComplexDirectory(
     const UStringVector &dirPathParts, bool isFinal, FString &fullPath)
 {
   // we use (_item.IsDir) in this function
-
   bool isAbsPath = false;
-  
   if (!dirPathParts.IsEmpty())
   {
     const UString &s = dirPathParts[0];
     if (s.IsEmpty())
       isAbsPath = true;
-    #if defined(_WIN32) && !defined(UNDER_CE)
-    else
-    {
-      if (NName::IsDrivePath2(s))
-        isAbsPath = true;
-    }
-    #endif
+#if defined(_WIN32) && !defined(UNDER_CE)
+    else if (NName::IsDrivePath2(s))
+      isAbsPath = true;
+#endif
   }
   
   if (_pathMode == NExtract::NPathMode::kAbsPaths && isAbsPath)
@@ -495,37 +486,73 @@ void CArchiveExtractCallback::CreateComplexDirectory(
 
     const bool isFinalDir = (i == dirPathParts.Size() - 1 && isFinal && _item.IsDir);
     
-    if (fullPath.IsEmpty())
+    if (fullPath.IsEmpty()
+#if defined(_WIN32) && !defined(UNDER_CE)
+          || (_pathMode == NExtract::NPathMode::kAbsPaths
+              && i == 0 && s.Len() == 2 && NName::IsDrivePath2(s))
+#endif
+        )
     {
       if (isFinalDir)
-        _itemFailure = true;
+        _itemFailure = true; // we don't want to set attributes for root (or root drive) path
       continue;
     }
 
-    #if defined(_WIN32) && !defined(UNDER_CE)
-    if (_pathMode == NExtract::NPathMode::kAbsPaths)
-      if (i == 0 && s.Len() == 2 && NName::IsDrivePath2(s))
+    // bool need_SetAttrib = isFinalDir;
+    if (!isFinalDir || !NFile::NFind::DoesDirExist(fullPath))
+    {
+      HRESULT hres = S_OK;
+#ifdef _WIN32
+      if (!CreateDir(fullPath))
+        hres = GetLastError_noZero_HRESULT();
+#else
+      mode_t mode = g_umask.mask;
+      if (isFinalDir && _fi.Attrib_Defined)
+      {
+        const UInt32 attrib = _fi.Attrib;
+        if (attrib & FILE_ATTRIBUTE_UNIX_EXTENSION)
+        {
+          mode = attrib >> 16;
+          if (S_ISDIR(mode))
+            mode |= (S_IRUSR | S_IWUSR | S_IXUSR); // user/7z must be able to create files in this directory
+          else
+          {
+            // we do not want to use attributes, if it's not directory type.
+            // SendMessageError("is not directory type in metadata", fullPath);
+            mode = g_umask.mask;
+          }
+          mode &= g_umask.mask;
+        }
+      }
+      // printf("\n mkdir mode = %o\n", (unsigned)mode);
+      if (mkdir(fullPath, mode) == 0)
       {
         if (isFinalDir)
-        {
-          // we don't want to call SetAttrib() for root drive path
-          _itemFailure = true;
-        }
-        continue;
+          _dirAttrib_wasSet = true;
+        // printf("\n mkdir OK\n");
+        // need_SetAttrib = false;
       }
-    #endif
+      else
+        hres = GetLastError_noZero_HRESULT();
+#endif
 
-    HRESULT hres = S_OK;
-    if (!CreateDir(fullPath))
-      hres = GetLastError_noZero_HRESULT();
-    if (isFinalDir)
-    {
-      if (!NFile::NFind::DoesDirExist(fullPath))
+      if (isFinalDir && !NFile::NFind::DoesDirExist(fullPath))
       {
         _itemFailure = true;
         SendMessageError_with_Error(hres, "Cannot create folder", fullPath);
+        // need_SetAttrib = false;
       }
     }
+    /*
+    // this code doesn't process item excluded by "Eliminate duplication of root folder"
+    // so we will set attributes later
+    if (need_SetAttrib)
+    {
+      // printf("\n SetAttrib \n");
+      SetAttrib(fullPath);
+      _dirAttrib_wasSet = true;
+    }
+    */
   }
 }
 
@@ -926,7 +953,38 @@ HRESULT CArchiveExtractCallback::ReadLink()
 #endif // SUPPORT_LINKS
 
 
-#ifndef _WIN32
+#ifdef _WIN32
+
+#define SET_OWNER
+#define SET_NEED_SET_OWNER
+
+#else
+
+#define SET_OWNER  { SetOwner(); }
+#define SET_NEED_SET_OWNER { _needSetOwner = true; }
+
+void CArchiveExtractCallback::SetOwner()
+{
+  if (!_needSetOwner)
+    return;
+  _needSetOwner = false;
+  // we want to call chown() only for file itself.
+  // we don't want to follow link.
+  // if (_isSymLinkCreated) return;
+  const FString &path = _diskFilePath;
+  if (_itemFailure
+      || path.IsEmpty()
+      || _stdOutMode
+      || !_extractMode)
+    return;
+  if (_fi.Owner.Id_Defined &&
+      _fi.Group.Id_Defined)
+  {
+    // printf("\n SetOwner() %s\n", path.Ptr());
+    if (my_chown(path, _fi.Owner.Id, _fi.Group.Id) != 0)
+      SendMessageError_with_LastError("Cannot set owner", path);
+  }
+}
 
 static HRESULT GetOwner(IInArchive *archive,
     UInt32 index, UInt32 pidName, UInt32 pidId, CProcessedFileInfo::COwnerInfo &res)
@@ -1009,7 +1067,7 @@ HRESULT CArchiveExtractCallback::Read_fi_Props()
  #ifndef _WIN32
   if (_ntOptions.ExtractOwner)
   {
-    // SendMessageError_with_LastError("_ntOptions.ExtractOwner", _diskFilePath);
+    // SendMessageError("_ntOptions.ExtractOwner", _diskFilePath);
     GetOwner(archive, index, kpidUser, kpidUserId, _fi.Owner);
     GetOwner(archive, index, kpidGroup, kpidGroupId, _fi.Group);
   }
@@ -1043,7 +1101,11 @@ void CArchiveExtractCallback::CorrectPathParts()
     {
       pathParts.AddNew();
       if (_removePartsForAltStreams || _pathMode == NExtract::NPathMode::kNoPathsAlt)
+      {
+        const UString s2 = Get_Correct_FsFile_Name(s);
+        s = s2;
         needColon = false;
+      }
     }
     #ifdef _WIN32
     else if (_pathMode == NExtract::NPathMode::kAbsPaths &&
@@ -1176,36 +1238,52 @@ void CArchiveExtractCallback::CreateFolders()
 
 
 /*
-  CheckExistFile(fullProcessedPath)
-    it can change: fullProcessedPath, _isRenamed, _overwriteMode
-  (needExit = true) means that we must exit GetStream() even for S_OK result.
+CheckExistFile(fullProcessedPath, needExit)
+in:
+  fullProcessedPath : suggested file path on the disk.
+  _overwriteMode
+out:
+  (needExit == true)  : caller must stop processing of current file, and skip it.
+  (needExit == false) : caller must continue processing of current file,
+      and it's expected that there is no file/dir of the (fullProcessedPath) path after function call.
+  fullProcessedPath : final file path on the disk for further opening.
+  _overwriteMode can be changed, if (_overwriteMode == NExtract::NOverwriteMode::kAsk) in input
+  if (_overwriteMode == kOverwrite or kAsk)
+      function could delete existing file or empty dir of (fullProcessedPath).
+  if (_overwriteMode == kRename)
+      _isRenamed can be changed to (_isRenamed == true),
+      if (fullProcessedPath) was changed to generated  auto-name.
+  if (_overwriteMode == kRenameExisting)
+      function could move existing file (fullProcessedPath) or directory
+      to another generated auto-name.
+  function can change also if (fullProcessedPath) is AltStream path:
+    _altStream_NeedRestore_AttribVal
+    _altStream_NeedRestore_Attrib_for_parentFsPath
 */
-
 HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool &needExit)
 {
   needExit = true; // it was set already before
-
   NFind::CFileInfo fileInfo;
-
-  if (fileInfo.Find(fullProcessedPath))
+  if (fileInfo.Find(fullProcessedPath)) // (followLink = false) is default mode
   {
     if (_overwriteMode == NExtract::NOverwriteMode::kSkip)
       return S_OK;
-    
-    if (_overwriteMode == NExtract::NOverwriteMode::kAsk)
+      
+    bool need_Delete = true;
+    unsigned num_Ask_Iterations = 3;
+    while (_overwriteMode == NExtract::NOverwriteMode::kAsk)
     {
       const int slashPos = fullProcessedPath.ReverseFind_PathSepar();
-      const FString realFullProcessedPath = fullProcessedPath.Left((unsigned)(slashPos + 1)) + fileInfo.Name;
-  
-      /* (fileInfo) can be symbolic link.
-         we can show final file properties here. */
-
+      const FString realPath = fullProcessedPath.Left((unsigned)(slashPos + 1)) + fileInfo.Name;
+      // (fileInfo) can be symbolic link. We can show final file properties here.
       FILETIME ft1;
       FiTime_To_FILETIME(fileInfo.MTime, ft1);
-
-      Int32 overwriteResult;
+      Int32 overwriteResult = NOverwriteAnswer::kCancel;
       RINOK(_extractCallback2->AskOverwrite(
-          fs2us(realFullProcessedPath), &ft1, &fileInfo.Size, _item.Path,
+          fs2us(realPath),
+          &ft1,
+          fileInfo.IsDir() ? NULL : &fileInfo.Size,
+          _item.Path,
           _fi.MTime.Def ? &_fi.MTime.FT : NULL,
           _curSize_Defined ? &_curSize : NULL,
           &overwriteResult))
@@ -1219,7 +1297,6 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
         case NOverwriteAnswer::kNoToAll:
           _overwriteMode = NExtract::NOverwriteMode::kSkip;
           return S_OK;
-    
         case NOverwriteAnswer::kYes:
           break;
         case NOverwriteAnswer::kYesToAll:
@@ -1231,57 +1308,70 @@ HRESULT CArchiveExtractCallback::CheckExistFile(FString &fullProcessedPath, bool
         default:
           return E_FAIL;
       }
-    } // NExtract::NOverwriteMode::kAsk
+
+      if (_overwriteMode != NExtract::NOverwriteMode::kOverwrite &&
+          _overwriteMode != NExtract::NOverwriteMode::kAsk)
+        break;
+
+      const UInt64 size = fileInfo.Size;
+      const CFiTime mtime = fileInfo.MTime;
+      const bool isDir = fileInfo.IsDir();
+      need_Delete = fileInfo.Find(fullProcessedPath);
+      if (!need_Delete)
+        break;
+      if (fileInfo.IsDir() == isDir)
+      if (isDir || (fileInfo.Size == size &&
+            Compare_FiTime(&fileInfo.MTime, &mtime) == 0))
+        break;
+      if (--num_Ask_Iterations == 0)
+      {
+        /* if (_overwriteMode != NExtract::NOverwriteMode::kOverwrite)
+             RINOK(SendMessageError("file content was changed", fullProcessedPath)) */
+        // we exit from kAsk loop, ignoring the fact that file was changed.
+        break;
+      }
+    } // end of kAsk loop
 
     if (_overwriteMode == NExtract::NOverwriteMode::kRename)
     {
       if (!AutoRenamePath(fullProcessedPath))
-      {
-        RINOK(SendMessageError(kCantAutoRename, fullProcessedPath))
-        return E_FAIL;
-      }
+        return SendMessageError(kCantAutoRename, fullProcessedPath);
       _isRenamed = true;
     }
     else if (_overwriteMode == NExtract::NOverwriteMode::kRenameExisting)
     {
-      FString existPath (fullProcessedPath);
-      if (!AutoRenamePath(existPath))
-      {
-        RINOK(SendMessageError(kCantAutoRename, fullProcessedPath))
-        return E_FAIL;
-      }
-      // MyMoveFile can rename folders. So it's OK to use it for folders too
-      if (!MyMoveFile(fullProcessedPath, existPath))
-      {
-        RINOK(SendMessageError2_with_LastError(kCantRenameFile, existPath, fullProcessedPath))
-        return E_FAIL;
-      }
+      FString newPath (fullProcessedPath);
+      if (!AutoRenamePath(newPath))
+        return SendMessageError(kCantAutoRename, fullProcessedPath);
+      // MyMoveFile can rename directories and files.
+      if (!MyMoveFile(fullProcessedPath, newPath))
+        return SendMessageError2_with_LastError(kCantRenameFile, fullProcessedPath, newPath);
     }
-    else // not Rename*
+    else if (need_Delete)
     {
+      // _overwriteMode is not *rename* mode : and we need to overwrite an existing file/directory
       if (fileInfo.IsDir())
       {
-        // do we need to delete all files in folder?
-        if (!RemoveDir(fullProcessedPath))
-        {
-          RINOK(SendMessageError_with_LastError(kCantDeleteOutputDir, fullProcessedPath))
-          return S_OK;
-        }
+        // if (NFind::DoesDirExist(fullProcessedPath)) // (followLink = false)
+        if (!RemoveDirAlways_if_Empty(fullProcessedPath)
+            && GetLastError() != ERROR_FILE_NOT_FOUND)
+          return SendMessageError_with_LastError(kCantDeleteOutputDir, fullProcessedPath);
       }
-      else // fileInfo is not Dir
+      else
       {
-        if (NFind::DoesFileExist_Raw(fullProcessedPath))
-          if (!DeleteFileAlways(fullProcessedPath))
-            if (GetLastError() != ERROR_FILE_NOT_FOUND) // check it in linux
-            {
-              RINOK(SendMessageError_with_LastError(kCantDeleteOutputFile, fullProcessedPath))
-              return S_OK;
-              // return E_FAIL;
-            }
-      } // fileInfo is not Dir
-    } // not Rename*
+        /* We will call file.Create_ALWAYS() later.
+           But file.Create_ALWAYS() fails in Windows,
+           if at least one of the following attributes is set:
+             FILE_ATTRIBUTE_READONLY, FILE_ATTRIBUTE_HIDDEN, FILE_ATTRIBUTE_SYSTEM.
+           So we must clear attributes or remove file: */
+        // if (NFind::DoesFileExist_Raw(fullProcessedPath))
+        if (!DeleteFileAlways(fullProcessedPath)
+            && GetLastError() != ERROR_FILE_NOT_FOUND)
+          return SendMessageError_with_LastError(kCantDeleteOutputFile, fullProcessedPath);
+      }
+    }
   }
-  else // not Find(fullProcessedPath)
+
   {
     #if defined(_WIN32) && !defined(UNDER_CE)
     // we need to clear READ-ONLY of parent before creating alt stream
@@ -1366,17 +1456,27 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
   {
     _diskFilePath = fullProcessedPath;
     if (isAnti)
-      RemoveDir(_diskFilePath);
+      RemoveDirAlways_if_Empty(_diskFilePath);
     #ifdef SUPPORT_LINKS
     if (_link.LinkPath.IsEmpty())
     #endif
     {
+      /* here we can set directory attributes for usual any items and for
+         root directory excluded from processing by "Eliminate duplication of root folder" feature. */
       if (!isAnti)
-        SetAttrib();
+      {
+        if (!_dirAttrib_wasSet)
+          SetAttrib(_diskFilePath);
+        SET_NEED_SET_OWNER
+        SET_OWNER
+      }
+      needExit = false; // v26.04 : we want (_hashStreamWasUsed = true) for dir items.
       return S_OK;
     }
   }
-  else if (!_isSplit)
+  // else if (!_isSplit)
+
+  if (!_isSplit)
   {
     RINOK(CheckExistFile(fullProcessedPath, needExit))
     if (needExit)
@@ -1386,7 +1486,6 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
   
   _diskFilePath = fullProcessedPath;
     
-
   if (isAnti)
   {
     needExit = false;
@@ -1443,7 +1542,9 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
             return S_OK;
           // printf("\nHard linkWasSet Archive_Get_HardLinkNode %s\n", GetAnsiString(_diskFilePath));
           // _needSetAttrib = true; // do we need to set attribute ?
-          SetAttrib();
+          SetAttrib(_diskFilePath);
+          SET_NEED_SET_OWNER
+          SET_OWNER
           /* if we set (needExit = false) here, _hashStreamSpec will be used,
              and hash will be calulated for all hard links files (it's slower).
              But "Test" operation also calculates hashes.
@@ -1462,7 +1563,46 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
 
   _outFileStreamSpec = new COutFileStream;
   CMyComPtr<IOutStream> outFileStream_Loc(_outFileStreamSpec);
+
+  bool needSetAttrib = true;
+#ifndef _WIN32
+  if (_fi.Attrib_Defined)
+  {
+    /*
+      system open() function uses system umask.
+      our (g_umask.mask) is more restricted mask.
+      So we use (mode) parameter in open(,, mode), because our mask for (mode)
+      is more restricted than system umask.
+      If we want to set unrestricted (mode) bits for file, then we must
+      call additional fchmod() function later.
+    */
+    mode_t mode = NWindows::NFile::NIO::k_OutFile_mode_default; // 0666
+    const UInt32 attrib = _fi.Attrib;
+    if (attrib & FILE_ATTRIBUTE_UNIX_EXTENSION)
+    {
+      mode = (attrib >> 16);
+      // mode &= 07777; // for debug
+      if (!S_ISREG(mode))
+      {
+        // printf("\n !S_ISREG(mode) = %o\n", (unsigned)mode);
+        needSetAttrib = false;
+      }
+    }
+    else if (attrib & FILE_ATTRIBUTE_READONLY)
+      mode &= (mode_t)~(mode_t)(S_IWUSR | S_IWGRP | S_IWOTH); // octal: ~0222; // disable write permissions
+    if (needSetAttrib)
+    {
+       // printf("\n File.mode_for_Create = %o\n", (unsigned)mode);
+       mode &= g_umask.mask;
+       // mode = 0777; // for debug
+       // mode |= S_ISUID | S_ISGID | S_ISVTX; // for debug
+      _outFileStreamSpec->File.mode_for_Create = mode;
+    }
+    needSetAttrib = false;
+  }
+#endif
   
+  // printf("\n GetExtractStream Create_ALWAYS_or_Open_ALWAYS : %s\n", fullProcessedPath.Ptr());
   if (!_outFileStreamSpec->Create_ALWAYS_or_Open_ALWAYS(fullProcessedPath, !_isSplit))
   {
     // if (::GetLastError() != ERROR_FILE_EXISTS || !isSplit)
@@ -1472,7 +1612,8 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
     }
   }
   
-  _needSetAttrib = true;
+  SET_NEED_SET_OWNER
+  _needSetAttrib = needSetAttrib;
 
   bool is_SymLink_in_Data = false;
 
@@ -1504,7 +1645,7 @@ HRESULT CArchiveExtractCallback::GetExtractStream(CMyComPtr<ISequentialOutStream
     {
       // UInt64 ticks = GetCpuTicks();
       _fileLength_that_WasSet = _curSize;
-      bool res = _outFileStreamSpec->File.SetLength(_curSize);
+      bool res = _outFileStreamSpec->SetLength(_curSize);
       _fileLength_WasSet = res;
       
       // ticks = GetCpuTicks() - ticks;
@@ -1584,7 +1725,7 @@ HRESULT CArchiveExtractCallback::GetItem(UInt32 index)
 }
 
 
-Z7_COM7F_IMF(CArchiveExtractCallback::GetStream(UInt32 index, ISequentialOutStream **outStream, Int32 askExtractMode))
+Z7_COM7F_IMF(CArchiveExtractCallback::GetStream(const UInt32 index, ISequentialOutStream **outStream, const Int32 askExtractMode))
 {
   COM_TRY_BEGIN
 
@@ -1608,7 +1749,11 @@ Z7_COM7F_IMF(CArchiveExtractCallback::GetStream(UInt32 index, ISequentialOutStre
   _extractMode = false;
   _is_SymLink_in_Data_Linux = false;
   _needSetAttrib = false;
-  _isSymLinkCreated = false;
+  _dirAttrib_wasSet = false;
+#ifndef _WIN32
+  _needSetOwner = false;
+#endif
+  // _isSymLinkCreated = false;
   _itemFailure = false;
   _some_pathParts_wereRemoved = false;
   // _op_WasReported = false;
@@ -1763,7 +1908,7 @@ Z7_COM7F_IMF(CArchiveExtractCallback::GetStream(UInt32 index, ISequentialOutStre
           if (!badPrefix)
           FOR_VECTOR (i, _removePathParts)
           {
-            if (CompareFileNames(_removePathParts[i], pathParts[i]) != 0)
+            if (!AreEqual_FilePaths_UString(_removePathParts[i], pathParts[i]))
             {
               badPrefix = true;
               break;
@@ -1842,6 +1987,11 @@ Z7_COM7F_IMF(CArchiveExtractCallback::GetStream(UInt32 index, ISequentialOutStre
       outStreamLoc = new CStdOutFileStream;
     else
     {
+      if (_isSplit)
+      {
+        RINOK(PrepareOperation(askExtractMode))
+        return SetOperationResult(NArchive::NExtract::NOperationResult::kUnsupportedMethod);
+      }
       bool needExit = true;
       RINOK(GetExtractStream(outStreamLoc, needExit))
       if (needExit)
@@ -1938,9 +2088,11 @@ HRESULT CArchiveExtractCallback::CloseFile()
   HRESULT hres = S_OK;
   
   const UInt64 processedSize = _outFileStreamSpec->ProcessedSize;
-  if (_fileLength_WasSet && _fileLength_that_WasSet > processedSize)
+  if ((_fileLength_WasSet && _fileLength_that_WasSet > processedSize)
+      // || (_outFileStreamSpec->ThereWasSeekOperation)
+      )
   {
-    const bool res = _outFileStreamSpec->File.SetLength(processedSize);
+    const bool res = _outFileStreamSpec->SetLength(processedSize);
     _fileLength_WasSet = res;
     if (!res)
     {
@@ -1974,13 +2126,48 @@ HRESULT CArchiveExtractCallback::CloseFile()
   CFiTimesCAM t;
   GetFiTimesCAM(_fi, t, *_arc);
 
-  // #ifdef _WIN32
-  if (t.IsSomeTimeDefined())
-    _outFileStreamSpec->SetTime(
+  const bool needSetAttrib = (_needSetAttrib && _fi.Attrib_Defined);
+  if (t.IsSomeTimeDefined() || needSetAttrib)
+  {
+    bool needSetTime = true;
+    if (needSetAttrib)
+    {
+      /*
+      in Linux: { this code branch is not used,
+        because (mode) was set in open() function in COutFile open function.
+        If we call Set_Time_and_WinAttrib(), then later COutFile::Close() will call fchmod().
+        So we need Set_Time_and_WinAttrib() in linux only if we need insecure nonrestricted (mode) bits with fchmod().
+      }
+      
+      win10: if (attrib & FILE_ATTRIBUTE_DIRECTORY)
+      {
+        NtSetInformationFile() returns (STATUS_INVALID_PARAMETER)
+        SetFileAttributes() just ignores FILE_ATTRIBUTE_DIRECTORY()
+      }
+      */
+      // _fi.Attrib |= 0xfffffff; // FOR DEBUG
+      if (_outFileStreamSpec->File.Set_Time_and_WinAttrib(
+          t.CTime_Defined ? &t.CTime : NULL,
+          t.ATime_Defined ? &t.ATime : NULL,
+          t.MTime_Defined ? &t.MTime : NULL,
+          (DWORD)_fi.Attrib & ~(DWORD)FILE_ATTRIBUTE_DIRECTORY))
+      {
+        needSetTime = false;
+        _needSetAttrib = false;
+      }
+      else
+      {
+        // it's unexpected case.
+        // we will set timestamp/attributes with another code later
+        // SendMessageError_with_LastError("Cannot set timestamp and file attribute", _diskFilePath);
+      }
+    }
+    if (needSetTime)
+      _outFileStreamSpec->SetTime(
         t.CTime_Defined ? &t.CTime : NULL,
         t.ATime_Defined ? &t.ATime : NULL,
         t.MTime_Defined ? &t.MTime : NULL);
-  // #endif
+  }
 
   RINOK(_outFileStreamSpec->Close())
   _outFileStream.Release();
@@ -2062,7 +2249,13 @@ HRESULT CArchiveExtractCallback::CreateHardLink2(
 }
 
 
-
+/*
+  we call SetLink() in 2 cases:
+    1) in GetExtractStream()    : after CheckExistFile().
+         and CheckExistFile() tried to remove existing file already.
+    2) in CloseReparseAndFile() : after DeletePlaceholderFile().
+  It's expected that there is no (fullProcessedPath_from) file/dir.
+*/
 HRESULT CArchiveExtractCallback::SetLink(
     const FString &fullProcessedPath_from,
     const CLinkInfo &link,
@@ -2083,15 +2276,18 @@ HRESULT CArchiveExtractCallback::SetLink(
   postLink.LinkInfo = link;
   _postLinks.Add(postLink);
   
-  // file doesn't exist in most cases. So we don't check for error.
-  DeleteLinkFileAlways_or_RemoveEmptyDir(fullProcessedPath_from, false); // checkThatFileIsEmpty = false
+  /* We already tried to delete file and directory, if it exists.
+     Or the path was renamed to non-existing file.
+     So we don't need additional DeleteLinkFileAlways() call here
+  */
+  // DeletePlaceholderFile(fullProcessedPath_from, thereWasError); // optional
 
   NIO::COutFile outFile;
   if (!outFile.Create_NEW(fullProcessedPath_from))
     return SendMessageError("Cannot create temporary link file", fullProcessedPath_from);
 #if 0 // 1 for debug
   // here we can write link path to temporary link file placeholder,
-  // but empty placeholder is better, because we don't want to get any non-eampty data instead of link file.
+  // but empty placeholder is better, because we don't want to get any non-empty data instead of link file.
   AString s;
   ConvertUnicodeToUTF8(link.LinkPath, s);
   outFile.WriteFull(s, s.Len());
@@ -2101,33 +2297,32 @@ HRESULT CArchiveExtractCallback::SetLink(
 }
 
 
-// if file/dir is symbolic link it will remove only link itself
-HRESULT CArchiveExtractCallback::DeleteLinkFileAlways_or_RemoveEmptyDir(
-    const FString &path, bool checkThatFileIsEmpty) const
+HRESULT CArchiveExtractCallback::DeletePlaceholderFile(
+    const FString &path, bool &thereWasError) const
 {
+  thereWasError = true;
   NFile::NFind::CFileInfo fi;
   if (fi.Find(path)) // followLink = false
   {
     if (fi.IsDir())
     {
-      if (RemoveDirAlways_if_Empty(path))
-        return S_OK;
+      return SendMessageError("A directory is present in place of the placeholder file for the link file", path);
+      /*
+      if (!RemoveDirAlways_if_Empty(path)
+         && GetLastError() != ERROR_FILE_NOT_FOUND)
+        return SendMessageError_with_LastError(k_CantDelete_Dir_for_SymLink, path);
+      */
     }
     else
     {
-      // link file placeholder must be empty
-      if (checkThatFileIsEmpty && !fi.IsOsSymLink() && fi.Size != 0)
-        return SendMessageError("Temporary link file is not empty", path);
-      if (DeleteFileAlways(path))
-        return S_OK;
+      if (fi.IsOsSymLink() || fi.Size != 0)
+        return SendMessageError("incorrect non-empty placeholder file for a link", path);
+      if (!DeleteFileAlways(path)
+          && GetLastError() != ERROR_FILE_NOT_FOUND)
+        return SendMessageError_with_LastError(k_CantDelete_File_for_Link, path);
     }
-    if (GetLastError() != ERROR_FILE_NOT_FOUND)
-      return SendMessageError_with_LastError(
-          fi.IsDir() ?
-            k_CantDelete_Dir_for_SymLink:
-            k_CantDelete_File_for_SymLink,
-          path);
   }
+  thereWasError = false;
   return S_OK;
 }
 
@@ -2238,9 +2433,14 @@ static HRESULT SetLink2(const CArchiveExtractCallback &callback,
   {
     // if (link.isHardLink)
     {
-      RINOK(callback.DeleteLinkFileAlways_or_RemoveEmptyDir(fullProcessedPath_from, true)) // checkThatFileIsEmpty
+      bool thereWasError = false;
+      RINOK(callback.DeletePlaceholderFile(fullProcessedPath_from, thereWasError)) // checkThatFileIsEmpty
+      if (thereWasError)
       {
-        // RINOK(SendMessageError_with_LastError(k_Cant_DeleteTempLinkFile, fullProcessedPath_from))
+        return callback.SendMessageError(
+          "hard link was not created due to an error with placeholder file",
+          fullProcessedPath_from);
+        // return S_OK;
       }
       return callback.CreateHardLink2(fullProcessedPath_from, target, linkWasSet);
       /*
@@ -2313,7 +2513,17 @@ static HRESULT SetLink2(const CArchiveExtractCallback &callback,
   }
 #endif
 
-  RINOK(callback.DeleteLinkFileAlways_or_RemoveEmptyDir(fullProcessedPath_from, true)) // checkThatFileIsEmpty
+  // it's expected that empty placeholder file (not directory) exists.
+  bool thereWasError = false;
+  RINOK(callback.DeletePlaceholderFile(fullProcessedPath_from, thereWasError))
+  if (thereWasError)
+  {
+    return callback.SendMessageError(
+      "symbolic link was not created due to an error with placeholder file",
+      fullProcessedPath_from);
+    // return S_OK;
+  }
+
 #ifdef _WIN32
   if (!NFile::NIO::SetReparseData(fullProcessedPath_from, isDir, data, (DWORD)data.Size()))
 #else // ! _WIN32
@@ -2489,7 +2699,7 @@ void CLinkInfo::Normalize_to_RelativeSafe(UStringVector &removePathParts)
     FOR_VECTOR (i, removePathParts)
     {
       if (i >= pathParts.Size()
-        || CompareFileNames(removePathParts[i], pathParts[i]) != 0)
+        || !AreEqual_FilePaths_UString(removePathParts[i], pathParts[i]))
       {
         badPrefix = true;
         break;
@@ -2538,13 +2748,13 @@ HRESULT CArchiveExtractCallback::CloseReparseAndFile()
           link.Parse_from_LinuxData(_outMemBuf, reparseSize) :
           link.Parse_from_WindowsReparseData(_outMemBuf, reparseSize);
       if (!needSetReparse)
-        res = SendMessageError_with_LastError("Incorrect reparse stream", us2fs(_item.Path));
+        res = SendMessageError("Incorrect reparse stream", us2fs(_item.Path));
       // (link.LinkPath) uses system path separator.
       // windows: (link.LinkPath) doesn't contain linux separator (slash).
     }
     else
     {
-      res = SendMessageError_with_LastError("Unknown reparse stream", us2fs(_item.Path));
+      res = SendMessageError("Unknown reparse stream", us2fs(_item.Path));
     }
     if (!needSetReparse && _outFileStream)
     {
@@ -2569,12 +2779,18 @@ HRESULT CArchiveExtractCallback::CloseReparseAndFile()
     _curSize_Defined = true;
     if (needSetReparse)
     {
-      // empty file was created so we must delete it.
+      // it's expected that empty placeholder file (not directory) exists.
       // in Linux   : we must delete empty file before symbolic link creation
       // in Windows : we can create symbolic link even without file deleting
-      if (!DeleteFileAlways(_diskFilePath))
+      _needSetAttrib = false;
+      bool thereWasError = false;
+      RINOK(DeletePlaceholderFile(_diskFilePath, thereWasError))
+      if (thereWasError)
       {
-        RINOK(SendMessageError_with_LastError("can't delete file", _diskFilePath))
+        return SendMessageError(
+          "The creation of a symbolic link was skipped due to an error with placeholder file",
+          _diskFilePath);
+        // return S_OK;
       }
       {
         bool linkWasSet = false;
@@ -2582,13 +2798,19 @@ HRESULT CArchiveExtractCallback::CloseReparseAndFile()
         // link.isJunction = true; // for debug
         link.Normalize_to_RelativeSafe(_removePathParts);
         RINOK(SetLink(_diskFilePath, link, linkWasSet))
+/*  DOCs:
+    posix: permissions are ignored for access via link.
+    Linux: the permissions of an ordinary symbolic link are not
+        used in any operations; the permissions are always 0777 (read,
+        write, and execute for all user categories), and can't be changed.
+    So we don't set attributes for placeholder.
+*/
 /*
-        // we don't set attributes for placeholder.
         if (linkWasSet)
           _isSymLinkCreated = true; // link.IsSymLink();
         else
-*/
           _needSetAttrib = false;
+*/
       }
     }
   }
@@ -2600,15 +2822,6 @@ HRESULT CArchiveExtractCallback::CloseReparseAndFile()
 static void SetAttrib_Base(const FString &path, const CProcessedFileInfo &fi,
     const CArchiveExtractCallback &callback)
 {
-#ifndef _WIN32
-  if (fi.Owner.Id_Defined &&
-      fi.Group.Id_Defined)
-  {
-    if (my_chown(path, fi.Owner.Id, fi.Group.Id) != 0)
-      callback.SendMessageError_with_LastError("Cannot set owner", path);
-  }
-#endif
-
   if (fi.Attrib_Defined)
   {
     // const AString s = GetAnsiString(_diskFilePath);
@@ -2621,21 +2834,21 @@ static void SetAttrib_Base(const FString &path, const CProcessedFileInfo &fi,
   }
 }
 
-void CArchiveExtractCallback::SetAttrib() const
+void CArchiveExtractCallback::SetAttrib(const FString &path) const
 {
 #ifndef _WIN32
   // Linux now doesn't support permissions for symlinks
-  if (_isSymLinkCreated)
-    return;
+  // if (_isSymLinkCreated) return;
 #endif
+  // printf("\n SetAttrib %s, \n", path.Ptr());
 
   if (_itemFailure
-      || _diskFilePath.IsEmpty()
+      || path.IsEmpty()
       || _stdOutMode
       || !_extractMode)
     return;
 
-  SetAttrib_Base(_diskFilePath, _fi, *this);
+  SetAttrib_Base(path, _fi, *this);
 }
 
 
@@ -2674,6 +2887,7 @@ Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
 {
   COM_TRY_BEGIN
 
+  // if (_isSplit) opRes = NArchive::NExtract::NOperationResult::kUnsupportedMethod;
   // printf("\nCArchiveExtractCallback::SetOperationResult: %d %s\n", opRes, GetAnsiString(_diskFilePath));
 
   #ifndef Z7_SFX
@@ -2682,9 +2896,6 @@ Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
     GetUnpackSize();
     return ExtractToStreamCallback->SetOperationResult8(opRes, BoolToInt(_encrypted), _curSize);
   }
-  #endif
-
-  #ifndef Z7_SFX
 
   if (_hashStreamWasUsed)
   {
@@ -2732,11 +2943,11 @@ Z7_COM7F_IMF(CArchiveExtractCallback::SetOperationResult(Int32 opRes))
     NumFiles++;
 
   if (_needSetAttrib)
-    SetAttrib();
-  
-  RINOK(_extractCallback2->SetOperationResult(opRes, BoolToInt(_encrypted)))
-  
-  return S_OK;
+    SetAttrib(_diskFilePath);
+
+  SET_OWNER
+
+  return _extractCallback2->SetOperationResult(opRes, BoolToInt(_encrypted));
   
   COM_TRY_END
 }
@@ -2981,15 +3192,30 @@ HRESULT CArchiveExtractCallback::SetPostLinks() const
     RINOK(SetLink2(*this, link, linkWasSet))
     if (linkWasSet)
     {
-#ifdef _WIN32
-      //  Linux now doesn't support permissions for symlinks
-      SetAttrib_Base(link.fullProcessedPath_from, link.item_FileInfo, *this);
-#endif
-
+      // we set timestamps before SetAttrib(),
+      // because windows doesn't set timestamps, if file has read-only attribute
       CFiTimesCAM pt;
       GetFiTimesCAM(link.item_FileInfo, pt, *_arc);
       if (pt.IsSomeTimeDefined())
-        pt.SetLinkFileTime_to_FS(link.fullProcessedPath_from);
+        if (!pt.SetLinkFileTime_to_FS(link.fullProcessedPath_from))
+        {
+          // SendMessageError_with_LastError("cannot set timestamp", link.fullProcessedPath_from);
+        }
+
+#ifdef _WIN32
+      SetAttrib_Base(link.fullProcessedPath_from, link.item_FileInfo, *this);
+#else
+      // Linux now doesn't support permissions for symlinks.
+      // We set only owner
+      {
+        const CProcessedFileInfo &fi = link.item_FileInfo;
+        if (fi.Owner.Id_Defined && fi.Group.Id_Defined)
+        {
+          if (my_chown_Link(link.fullProcessedPath_from, fi.Owner.Id, fi.Group.Id) != 0)
+            SendMessageError_with_LastError("Cannot set owner", link.fullProcessedPath_from);
+        }
+      }
+#endif
 
 #ifdef Z7_USE_SECURITY_CODE
       // we set security information after timestamps setting

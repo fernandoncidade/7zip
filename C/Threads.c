@@ -153,6 +153,17 @@ static void PrintProcess_Info()
 #endif
 #endif
 
+/* if we send (stackSize=0) to CreateThread(), it will
+   use default value PE::SizeOfStackReserve from exe file.
+   PE::SizeOfStackReserve == 1 MiB in exe file with default linker options.
+   Windows aligns specified value to the next 64 KB range. */
+static const unsigned k_StackSize_ReserveSize =
+  #ifdef UNDER_CE
+    1 << 17;
+  #else
+    1 << 20;
+  #endif
+
 WRes Thread_Create(CThread *p, THREAD_FUNC_TYPE func, LPVOID param)
 {
   /* Windows Me/98/95: threadId parameter may not be NULL in _beginthreadex/CreateThread functions */
@@ -160,12 +171,15 @@ WRes Thread_Create(CThread *p, THREAD_FUNC_TYPE func, LPVOID param)
   #ifdef USE_THREADS_CreateThread
 
   DWORD threadId;
-  *p = CreateThread(NULL, 0, func, param, 0, &threadId);
+  *p = CreateThread(NULL, k_StackSize_ReserveSize, func, param, STACK_SIZE_PARAM_IS_A_RESERVATION, &threadId);
   
   #else
+
+#define CALL_beginthreadex(func2, param2, flags, threadIdPtr) \
+    ((HANDLE)(_beginthreadex(NULL, k_StackSize_ReserveSize, func2, param2, (flags) | STACK_SIZE_PARAM_IS_A_RESERVATION, threadIdPtr)))
   
   unsigned threadId;
-  *p = (HANDLE)(_beginthreadex(NULL, 0, func, param, 0, &threadId));
+  *p = CALL_beginthreadex(func, param, 0, &threadId);
 
 #if 0 // 1 : for debug
   {
@@ -223,7 +237,7 @@ WRes Thread_Create_With_Affinity(CThread *p, THREAD_FUNC_TYPE func, LPVOID param
   HANDLE h;
   WRes wres;
   unsigned threadId;
-  h = (HANDLE)(_beginthreadex(NULL, 0, func, param, CREATE_SUSPENDED, &threadId));
+  h = CALL_beginthreadex(func, param, CREATE_SUSPENDED, &threadId);
   *p = h;
   wres = HandleToWRes(h);
   if (h)
@@ -272,7 +286,7 @@ WRes Thread_Create_With_Group(CThread *p, THREAD_FUNC_TYPE func, LPVOID param, u
   HANDLE h;
   WRes wres;
   unsigned threadId;
-  h = (HANDLE)(_beginthreadex(NULL, 0, func, param, CREATE_SUSPENDED, &threadId));
+  h = CALL_beginthreadex(func, param, CREATE_SUSPENDED, &threadId);
   *p = h;
   wres = HandleToWRes(h);
   if (h)
@@ -376,7 +390,26 @@ WRes Semaphore_Release1(CSemaphore *p) { return Semaphore_ReleaseN(p, 1); }
 
 WRes CriticalSection_Init(CCriticalSection *p)
 {
-  /* InitializeCriticalSection() can raise exception:
+  /* we don't use _WIN32_WINNT and Z7_WIN32_WINNT_MIN here,
+     because we use them only for WINDOWS API compatibility in ".h" files. */
+#if 1 && (defined (_WIN64) || defined (_M_ARM_NT))
+      // && defined(Z7_WIN32_WINNT_MIN) && (Z7_WIN32_WINNT_MIN >= 0x0403)
+#if 0 && (defined(Z7_WIN32_WINNT_MIN) && (Z7_WIN32_WINNT_MIN >= 0x0600))
+  // we can use CRITICAL_SECTION_NO_DEBUG_INFO flag
+  // to disable further DEBUG_INFO creation.
+  // But maybe DEBUG_INFO is useful in some cases.
+  // (_WIN32_WINNT >= 0x0600) (vista) is required:
+  if (!InitializeCriticalSectionEx(p, 0, 0))
+    return GetLastError();
+#else
+  // (_WIN32_WINNT >= 0x0403) (nt4sp3) is required:
+  // InitializeCriticalSectionAndSpinCount() doesn't raise exacptions
+  if (!InitializeCriticalSectionAndSpinCount(p, 0))
+    return GetLastError();
+#endif
+
+#else // for OLD 32-bit systems: Win98 / NT4sp2 / WinCE
+    /* InitializeCriticalSection() can raise exception:
      Windows XP, 2003 : can raise a STATUS_NO_MEMORY exception
      Windows Vista+   : no exceptions */
   #ifdef _MSC_VER
@@ -387,11 +420,11 @@ WRes CriticalSection_Init(CCriticalSection *p)
   #endif
   {
     InitializeCriticalSection(p);
-    /* InitializeCriticalSectionAndSpinCount(p, 0); */
   }
   #ifdef _MSC_VER
   __except (EXCEPTION_EXECUTE_HANDLER) { return ERROR_NOT_ENOUGH_MEMORY; }
   #endif
+#endif
   return 0;
 }
 
@@ -754,6 +787,22 @@ void CriticalSection_Delete(CCriticalSection *p)
   }
 }
 
+LONG InterlockedExchangeAdd(LONG volatile *addend, LONG val)
+{
+// #define USE_HACK_UNSAFE_ATOMIC // for debug failures
+  #ifdef USE_HACK_UNSAFE_ATOMIC
+    const LONG old = *addend;
+    *addend = old + val;
+    return old;
+  #else
+
+  #if defined(__clang__) && (__clang_major__ >= 8)
+    #pragma GCC diagnostic ignored "-Watomic-implicit-seq-cst"
+  #endif
+    return __sync_fetch_and_add(addend, val);
+  #endif
+}
+
 LONG InterlockedIncrement(LONG volatile *addend)
 {
   // Print("InterlockedIncrement")
@@ -762,10 +811,6 @@ LONG InterlockedIncrement(LONG volatile *addend)
     *addend = val;
     return val;
   #else
-
-  #if defined(__clang__) && (__clang_major__ >= 8)
-    #pragma GCC diagnostic ignored "-Watomic-implicit-seq-cst"
-  #endif
     return __sync_add_and_fetch(addend, 1);
   #endif
 }

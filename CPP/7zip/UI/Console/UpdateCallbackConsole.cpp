@@ -59,7 +59,7 @@ HRESULT CUpdateCallbackConsole::OpenResult(
     const CArc &arc = arcLink.Arcs[level];
     const CArcErrorInfo &er = arc.ErrorInfo;
     
-    UInt32 errorFlags = er.GetErrorFlags();
+    const UInt32 errorFlags = er.GetErrorFlags();
 
     if (errorFlags != 0 || !er.ErrorMessage.IsEmpty())
     {
@@ -67,7 +67,10 @@ HRESULT CUpdateCallbackConsole::OpenResult(
       {
         *_se << endl;
         if (level != 0)
-          *_se << arc.Path << endl;
+        {
+          _se->NormalizePrint_UString_Path(arc.Path);
+          *_se << endl;
+        }
       }
       
       if (errorFlags != 0)
@@ -79,7 +82,11 @@ HRESULT CUpdateCallbackConsole::OpenResult(
       if (!er.ErrorMessage.IsEmpty())
       {
         if (_se)
-          *_se << "ERRORS:" << endl << er.ErrorMessage << endl;
+        {
+          *_se << "ERRORS:" << endl;
+          _se->NormalizePrint_UString(er.ErrorMessage);
+          *_se << endl;
+        }
       }
       
       if (_se)
@@ -97,7 +104,10 @@ HRESULT CUpdateCallbackConsole::OpenResult(
       {
         *_so << endl;
         if (level != 0)
-          *_so << arc.Path << endl;
+        {
+          _so->NormalizePrint_UString_Path(arc.Path);
+          *_so << endl;
+        }
       }
       
       if (warningFlags != 0)
@@ -109,7 +119,11 @@ HRESULT CUpdateCallbackConsole::OpenResult(
       if (!er.WarningMessage.IsEmpty())
       {
         if (_so)
-          *_so << "WARNINGS:" << endl << er.WarningMessage << endl;
+        {
+          *_so << "WARNINGS:" << endl;
+          _so->NormalizePrint_UString(er.WarningMessage);
+          *_so << endl;
+        }
       }
       
       if (_so)
@@ -292,7 +306,7 @@ HRESULT CUpdateCallbackConsole::StartOpenArchive(const wchar_t *name)
   {
     *_so << kOpenArchiveMessage;
     if (name)
-      *_so << name;
+      _so->NormalizePrint_wstr_Path(name);
     else
       *_so << k_StdOut_ArcName;
     *_so << endl;
@@ -352,7 +366,7 @@ HRESULT CUpdateCallbackConsole::WriteSfx(const wchar_t *name, UInt64 size)
   if (_so)
   {
     *_so << "Write SFX: ";
-    *_so << name;
+    _so->NormalizePrint_wstr_Path(name);
     AString s (" : ");
     PrintSize_bytes_Smart(s, size);
     *_so << s << endl;
@@ -404,13 +418,9 @@ HRESULT CUpdateCallbackConsole::MoveArc_Start(
   {
     ClosePercents_for_so();
     *_so << "Temporary archive moving:" << endl;
-    _tempU = srcTempPath;
-    _so->Normalize_UString_Path(_tempU);
-    _so->PrintUString(_tempU, _tempA);
+    _so->NormalizePrint_UString_Path(srcTempPath, _tempU, _tempA);
     *_so << endl;
-    _tempU = destFinalPath;
-    _so->Normalize_UString_Path(_tempU);
-    _so->PrintUString(_tempU, _tempA);
+    _so->NormalizePrint_UString_Path(destFinalPath, _tempU, _tempA);
     *_so << endl;
   }
 #else
@@ -492,8 +502,7 @@ HRESULT CUpdateCallbackConsole::DeletingAfterArchiving(const FString &path, bool
         _tempA.Add_Space();
         *_so << _tempA;
         _tempU = fs2us(path);
-        _so->Normalize_UString_Path(_tempU);
-        _so->PrintUString(_tempU, _tempA);
+        _so->Print_UString_Path_Normalize_inPlace(_tempU, _tempA);
         *_so << endl;
         if (NeedFlush)
           _so->Flush();
@@ -629,9 +638,8 @@ HRESULT CCallbackConsoleBase::PrintProgress(const wchar_t *name, bool isDir, con
       _tempU = name;
       if (isDir)
         NWindows::NFile::NName::NormalizeDirPathPrefix(_tempU);
-      _so->Normalize_UString_Path(_tempU);
     }
-    _so->PrintUString(_tempU, _tempA);
+    _so->Print_UString_Path_Normalize_inPlace(_tempU, _tempA);
     *_so << endl;
     if (NeedFlush)
       _so->Flush();

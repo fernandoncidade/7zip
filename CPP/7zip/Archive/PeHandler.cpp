@@ -44,7 +44,7 @@ static HRESULT CalcCheckSum(ISequentialInStream *stream, UInt32 size, UInt32 exc
 {
   const UInt32 kBufSizeMax = (UInt32)1 << 15;
   UInt32 bufSize = kBufSizeMax;
-  CByteBuffer buffer(bufSize);
+  CByteArr buffer(bufSize);
   Byte *buf = buffer;
   UInt32 sum = 0;
   UInt32 pos = 0;
@@ -118,10 +118,9 @@ struct CVersion
 void CVersion::ToProp(NCOM::CPropVariant &prop)
 {
   char sz[32];
-  ConvertUInt32ToString(Major, sz);
-  unsigned len = MyStringLen(sz);
-  sz[len] = '.';
-  ConvertUInt32ToString(Minor, sz + len + 1);
+  char *p = ConvertUInt32ToString(Major, sz);
+  *p = '.';
+  ConvertUInt32ToString(Minor, p + 1);
   prop = sz;
 }
 
@@ -206,7 +205,8 @@ enum
   kDirLink_EXCEPTION = 3,
   kDirLink_Certificate = 4,
   kDirLink_BASERELOC = 5,
-  kDirLink_Debug = 6
+  kDirLink_Debug = 6,
+  kDirLink_LOAD_CONFIG = 10
 };
 
 static const UInt32 kNumDirItemsMax = 16;
@@ -374,7 +374,7 @@ bool COptHeader::Parse(const Byte *p, UInt32 size)
   return true;
 }
 
-static const UInt32 kSectionSize = 40;
+static const unsigned kSectionSize = 40;
 
 struct CSection
 {
@@ -444,10 +444,19 @@ void CSection::Parse(const Byte *p)
   G32(20, Pa);
   // G16(32, NumRelocs);
   G32(36, Flags);
-  // v24.08: we extract only useful data (without extra padding bytes).
-  // VSize == 0 is not expected, but we support that case too.
-  // return (VSize && VSize < PSize) ? VSize : PSize;
-  ExtractSize = (VSize && VSize < PSize) ? VSize : PSize;
+  // VSize == 0 is not expected for PE file, but we support that case too.
+  // VSize == 0 && Va == 0 for COFF (obj) file
+#define MY_IMAGE_SCN_CNT_UNINITIALIZED_DATA  (1 << 7)
+  if ((Flags & MY_IMAGE_SCN_CNT_UNINITIALIZED_DATA) && Va == 0 && VSize == 0)
+  {
+    // this is ".bss" section in .COFF (obj) file.
+    // it doesn't contain physical data in file.
+    VSize = PSize; // we will show virtual size of that item
+    PSize = 0;
+    ExtractSize = 0;
+  }
+  else
+    ExtractSize = (VSize && VSize < PSize) ? VSize : PSize;
 }
 
 
@@ -495,9 +504,53 @@ static const char * const g_DllCharacts[] =
   , "TerminalServerAware"
 };
 
+// IMAGE_DLLCHARACTERISTICS_EX_*
+static const char * const g_DllCharactsEx[] =
+{
+    "CET_COMPAT"
+  , "CET_COMPAT_STRICT_MODE"
+  , "CET_SET_CONTEXT_IP_VALIDATION_RELAXED_MODE"
+  , "CET_DYNAMIC_APIS_ALLOW_IN_PROC"
+  , NULL // "CET_RESERVED_1"
+  , NULL // "CET_RESERVED_2"
+  , "FORWARD_CFI_COMPAT"
+  , "HOTPATCH_COMPATIBLE"
+};
+
+/*
+// IMAGE_GUARD_
+static const char * const g_Guard_Flags[] =
+{
+    NULL
+  , NULL
+  , NULL
+  , NULL
+  , NULL
+  , NULL
+  , NULL
+  , NULL
+ , "CF_INSTRUMENTED" //  0x00000100
+  , "CFW_INSTRUMENTED"
+  , "CF_FUNCTION_TABLE_PRESENT"
+  , "SECURITY_COOKIE_UNUSED"
+  , "PROTECT_DELAYLOAD_IAT"
+  , "DELAYLOAD_IAT_IN_ITS_OWN_SECTION"
+  , "CF_EXPORT_SUPPRESSION_INFO_PRESENT"
+  , "CF_ENABLE_EXPORT_SUPPRESSION"
+  , "CF_LONGJUMP_TABLE_PRESENT"
+  , "RF_INSTRUMENTED"
+  , "RF_ENABLE"
+  , "RF_STRICT"
+  , "RETPOLINE_PRESENT"
+  , NULL
+  , "EH_CONTINUATION_TABLE_PRESENT"
+  , "XFG_ENABLED"
+  , "CASTGUARD_PRESENT"
+  , "MEMCPY_PRESENT" // 0x02000000
+};
+*/
 
 // IMAGE_SCN_* constants:
-
 static const char * const g_SectFlags[] =
 {
     NULL
@@ -758,7 +811,13 @@ struct CMixItem
   int StringIndex;
   int VersionIndex;
 
-  CMixItem(): SectionIndex(-1), ResourceIndex(-1), StringIndex(-1), VersionIndex(-1) {}
+  void Construct()
+  {
+    SectionIndex = -1;
+    ResourceIndex = -1;
+    StringIndex = -1;
+    VersionIndex = -1;
+  }
   bool IsSectionItem() const { return ResourceIndex < 0 && StringIndex < 0 && VersionIndex < 0; }
 };
 
@@ -804,9 +863,19 @@ Z7_CLASS_IMP_CHandler_IInArchive_2(
   IInArchiveGetStream,
   IArchiveAllowTail
 )
+  bool _isRepro;
+  bool _oneLang;
+  // bool _parseResources;
+  bool _checksumError;
+  bool _sectionsError;
+
   CMyComPtr<IInStream> _stream;
   CObjectVector<CSection> _sections;
   CHeader _header;
+
+  bool _coffMode;
+  bool _allowTail;
+  
   UInt32 _totalSize;
   Int32 _mainSubfile;
 
@@ -820,20 +889,17 @@ Z7_CLASS_IMP_CHandler_IInArchive_2(
   CObjectVector<CStringKeyValue> _versionKeys;
 
   CByteBuffer _buf;
-  bool _oneLang;
+  
   UString _resourcesPrefix;
   CUsedBitmap _usedRes;
-  // bool _parseResources;
-  bool _checksumError;
-  bool _sectionsError;
 
   bool IsOpt() const { return _header.OptHeaderSize != 0; }
 
   COptHeader _optHeader;
+  UInt32 _val_DLLCHARACTERISTICS_EX;
+  // UInt32 _guard_Flags;
 
-  bool _coffMode;
-  bool _allowTail;
-
+  // HRESULT LoadSubData(IInStream *stream, const CDirLink &debugLink, CByteBuffer &buffer);
   HRESULT LoadDebugSections(IInStream *stream, bool &thereIsSection);
   HRESULT Open2(IInStream *stream, IArchiveOpenCallback *callback);
 
@@ -874,10 +940,13 @@ enum
   kpidHeadersSizeUnInitDataSize,
   kpidSubSystem,
   kpidDllCharacts,
+  kpidDllCharactsEx,
+  // kpidGuardFlags,
   kpidStackReserve,
   kpidStackCommit,
   kpidHeapReserve,
-  kpidHeapCommit
+  kpidHeapCommit,
+  kpidRepro
   // , kpidImageBase
   // , kpidAddressOfEntryPoint
   // , kpidBaseOfCode
@@ -891,6 +960,7 @@ static const CStatProp kArcProps[] =
   { NULL, kpidBit64, VT_BOOL},
   { NULL, kpidCharacts, VT_BSTR},
   { NULL, kpidCTime, VT_FILETIME},
+  { "Repro Hash", kpidRepro, VT_UI4},
   { NULL, kpidHeadersSize, VT_UI4},
   { NULL, kpidChecksum, VT_UI4},
   { NULL, kpidName, VT_BSTR},
@@ -907,6 +977,8 @@ static const CStatProp kArcProps[] =
   { "Subsystem Version", kpidSubsysVer, VT_BSTR},
   { "Subsystem", kpidSubSystem, VT_BSTR},
   { "DLL Characteristics", kpidDllCharacts, VT_BSTR},
+  { "DLL Characteristics Ex", kpidDllCharactsEx, VT_BSTR},
+  // { "Guard Flags", kpidGuardFlags, VT_BSTR},
   { "Stack Reserve", kpidStackReserve, VT_UI8},
   { "Stack Commit", kpidStackCommit, VT_UI8},
   { "Heap Reserve", kpidHeapReserve, VT_UI8},
@@ -951,8 +1023,24 @@ Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
     case kpidPhySize: prop = _totalSize; break;
     case kpidComment:
     {
-      UString s (_versionFullString);
-      s.Add_LF();
+      UString s;
+      if (!_versionFullString.IsEmpty())
+      {
+        s += _versionFullString;
+        s.Add_LF();
+      }
+      if (IsOpt())
+      {
+
+      /*
+      if (_val_DLLCHARACTERISTICS_EX)
+      {
+        s += "DLLCHARACTERISTICS_EX: ";
+        s += FlagsToString(g_DllCharactsEx, Z7_ARRAY_SIZE(g_DllCharactsEx), _val_DLLCHARACTERISTICS_EX);
+        s.Add_LF();
+      }
+      */
+
       s += "Data Directories: ";
       s.Add_UInt32(_optHeader.NumDirItems);
       s.Add_LF();
@@ -982,7 +1070,9 @@ Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
       }
       s.Add_Char('}');
       s.Add_LF();
-      prop = s;
+      }
+      if (!s.IsEmpty())
+        prop = s;
       break;
     }
     case kpidShortComment:
@@ -1010,8 +1100,15 @@ Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
     }
 
     case kpidCpu: PAIR_TO_PROP(g_MachinePairs, _header.Machine, prop); break;
+    case kpidRepro:
+      if (_isRepro)
+        prop = _header.Time;
+      break;
     case kpidMTime:
-    case kpidCTime: TimeToProp(_header.Time, prop); break;
+    case kpidCTime:
+      if (!_isRepro)
+        TimeToProp(_header.Time, prop);
+      break;
     case kpidCharacts: FLAGS_TO_PROP(g_HeaderCharacts, _header.Flags, prop); break;
     case kpidMainSubfile: if (_mainSubfile >= 0) prop = (UInt32)_mainSubfile; break;
     
@@ -1050,6 +1147,15 @@ Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
     case kpidSubSystem: TYPE_TO_PROP(g_SubSystems, _optHeader.SubSystem, prop); break;
 
     case kpidDllCharacts: FLAGS_TO_PROP(g_DllCharacts, _optHeader.DllCharacts, prop); break;
+    case kpidDllCharactsEx:
+        if (_val_DLLCHARACTERISTICS_EX)
+          FLAGS_TO_PROP(g_DllCharactsEx, _val_DLLCHARACTERISTICS_EX, prop);
+        break;
+    /*
+    case kpidGuardFlags: if (_guard_Flags)
+        FLAGS_TO_PROP(g_Guard_Flags, _guard_Flags, prop);
+        break;
+    */
     case kpidStackReserve: prop = _optHeader.StackReserve; break;
     case kpidStackCommit: prop = _optHeader.StackCommit; break;
     case kpidHeapReserve: prop = _optHeader.HeapReserve; break;
@@ -1222,21 +1328,20 @@ Z7_COM7F_IMF(CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT *val
       case kpidVa: if (item.IsRealSect) prop = item.Va; break;
       case kpidMTime:
       case kpidCTime:
-        TimeToProp(item.IsDebug ? item.Time : _header.Time, prop); break;
+        if (!_isRepro)
+          TimeToProp(item.IsDebug ? item.Time : _header.Time, prop);
+        break;
       case kpidCharacts:
        if (item.IsRealSect)
        {
-         UInt32 flags = item.Flags;
+         const UInt32 flags = item.Flags;
          const UInt32 MY_IMAGE_SCN_ALIGN_MASK = 0x00F00000;
          AString s = FlagsToString(g_SectFlags, Z7_ARRAY_SIZE(g_SectFlags), item.Flags & ~MY_IMAGE_SCN_ALIGN_MASK);
-         const UInt32 align = ((flags >> 20) & 0xF);
-         if (align != 0)
+         const UInt32 align = (flags >> 20) & 0xF;
+         if (align)
          {
-           char sz[32];
-           ConvertUInt32ToString(1 << (align - 1), sz);
-           s.Add_Space();
-           s += "align_";
-           s += sz;
+           s += " align_";
+           s.Add_UInt32(1u << (align - 1));
          }
          prop = s;
        }
@@ -1248,6 +1353,32 @@ Z7_COM7F_IMF(CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT *val
   return S_OK;
   COM_TRY_END
 }
+
+static HRESULT InStream_Seek_and_Read_FALSE(IInStream *stream,
+    UInt64 offset, void *data, size_t size) throw()
+{
+  RINOK(InStream_SeekSet(stream, offset))
+  return ReadStream_FALSE(stream, data, size);
+}
+
+/*
+HRESULT CHandler::LoadSubData(IInStream *stream, const CDirLink &debugLink, CByteBuffer &buffer)
+{
+  buffer.Free();
+  for (unsigned i = 0;; i++)
+  {
+    if (i == _sections.Size())
+      return S_OK;
+    const CSection &sect = _sections[i];
+    if (sect.Va <= debugLink.Va && debugLink.Va + debugLink.Size <= sect.Va + sect.PSize)
+    {
+      buffer.Alloc(debugLink.Size);
+      return InStream_Seek_and_Read_FALSE(stream,
+          sect.Pa + (debugLink.Va - sect.Va), buffer, debugLink.Size);
+    }
+  }
+}
+*/
 
 HRESULT CHandler::LoadDebugSections(IInStream *stream, bool &thereIsSection)
 {
@@ -1269,6 +1400,16 @@ HRESULT CHandler::LoadDebugSections(IInStream *stream, bool &thereIsSection)
       numItems = 1;
   }
   
+  /*
+  CByteBuffer buffer;
+  RINOK(LoadSubData(stream, debugLink, buffer))
+  if (buffer.Size() != debugLink.Size)
+  {
+    // Exe for ARM requires S_OK
+    // return S_FALSE;
+    return S_OK;
+  }
+  */
   UInt64 pa = 0;
   unsigned i;
   for (i = 0; i < _sections.Size(); i++)
@@ -1287,11 +1428,9 @@ HRESULT CHandler::LoadDebugSections(IInStream *stream, bool &thereIsSection)
     return S_OK;
   }
   
-  CByteBuffer buffer(debugLink.Size);
+  CByteArr buffer(debugLink.Size);
   Byte *buf = buffer;
-  
-  RINOK(InStream_SeekSet(stream, pa))
-  RINOK(ReadStream_FALSE(stream, buf, debugLink.Size))
+  RINOK(InStream_Seek_and_Read_FALSE(stream, pa, buf, debugLink.Size))
 
   for (i = 0; i < numItems; i++)
   {
@@ -1300,7 +1439,27 @@ HRESULT CHandler::LoadDebugSections(IInStream *stream, bool &thereIsSection)
 
     if (de.Size == 0)
       continue;
-    
+
+    if (de.Type == 0x10) // IMAGE_DEBUG_TYPE_REPRO
+    {
+      _isRepro = true;
+      /*
+      CSection &sect = _sections.AddNew();
+      sect.Name = "REPRO_HASH";
+      sect.IsDebug = true;
+      sect.Time = de.Time;
+      sect.Va = de.Va;
+      sect.Pa = de.Pa;
+      sect.Set_Size_for_all(de.Size);
+      */
+    }
+    if (de.Type == 0x14 && de.Size == 4)  // IMAGE_DEBUG_TYPE_EX_DLLCHARACTERISTICS
+    {
+      UInt32 temp[1];
+      if (InStream_Seek_and_Read_FALSE(stream, de.Pa, temp, 4) == S_OK)
+        _val_DLLCHARACTERISTICS_EX = GetUi32a(temp);
+    }
+
     UInt32 totalSize = de.Pa + de.Size;
     if (totalSize > _totalSize)
     {
@@ -1554,8 +1713,8 @@ struct CMy_VS_FIXEDFILEINFO
   UInt32 OS;
   UInt32 Type;
   UInt32 Subtype;
-  UInt32 DateMS;
-  UInt32 DateLS;
+  // UInt32 DateMS;
+  // UInt32 DateLS;
 
   bool Parse(const Byte *p);
   void PrintToTextFile(CTextFile &f, CObjectVector<CStringKeyValue> &keys);
@@ -1575,8 +1734,8 @@ bool CMy_VS_FIXEDFILEINFO::Parse(const Byte *p)
   G32(0x20, OS);
   G32(0x24, Type);
   G32(0x28, Subtype);
-  G32(0x2C, DateMS);
-  G32(0x40, DateLS);
+  // G32(0x2C, DateMS);
+  // G32(0x30, DateLS);
   return true;
 }
 
@@ -2269,6 +2428,7 @@ HRESULT CHandler::OpenResources(unsigned sectionIndex, IInStream *stream, IArchi
           if (ParseVersion((const Byte *)_buf + offset, item.Size, f, _versionKeys))
           {
             CMixItem mixItem;
+            mixItem.Construct();
             mixItem.VersionIndex = (int)_versionFiles.Size();
             mixItem.SectionIndex = (int)sectionIndex; // check it !!!!
             CByteBuffer_WithLang &vf = _versionFiles.AddNew();
@@ -2300,6 +2460,7 @@ HRESULT CHandler::OpenResources(unsigned sectionIndex, IInStream *stream, IArchi
       if (_strings[i].FinalSize() == 0)
         continue;
       CMixItem mixItem;
+      mixItem.Construct();
       mixItem.StringIndex = (int)i;
       mixItem.SectionIndex = (int)sectionIndex;
       _mixItems.Add(mixItem);
@@ -2355,18 +2516,25 @@ bool CHeader::ParseCoff(const Byte *p)
     return false;
   if (NumSymbols >= (1 << 24))
     return false;
-  if (OptHeaderSize != 0 && OptHeaderSize < k_OptHeader32_Size_MIN)
-    return false;
+  if (OptHeaderSize)
+  {
+    if (OptHeaderSize < k_OptHeader32_Size_MIN)
+      return false;
+  }
+  else
+  {
+    // OptHeaderSize == 0
+    // 18.04: we reduce false detections
+    if (NumSections == 0)
+      return false;
+  }
 
-  // 18.04: we reduce false detections
-  if (NumSections == 0 && OptHeaderSize == 0)
-    return false;
-
-  for (unsigned i = 0; i < Z7_ARRAY_SIZE(g_MachinePairs); i++)
-    if (Machine == g_MachinePairs[i].Value)
-      return true;
-  if (Machine == 0)
+  const unsigned machine = Machine;
+  if (machine == 0)
     return true;
+  for (unsigned i = 0; i < Z7_ARRAY_SIZE(g_MachinePairs); i++)
+    if (machine == g_MachinePairs[i].Value)
+      return true;
 
   return false;
 }
@@ -2428,8 +2596,7 @@ HRESULT CHandler::Open2(IInStream *stream, IArchiveOpenCallback *callback)
     }
     {
       Byte h[kPeHeaderSize];
-      RINOK(InStream_SeekSet(stream, _peOffset))
-      RINOK(ReadStream_FALSE(stream, h, kPeHeaderSize))
+      RINOK(InStream_Seek_and_Read_FALSE(stream, _peOffset, h, kPeHeaderSize))
       if (!_header.ParsePe(h))
         return S_FALSE;
     }
@@ -2438,7 +2605,7 @@ HRESULT CHandler::Open2(IInStream *stream, IArchiveOpenCallback *callback)
   const UInt32 optStart = coffOffset + kCoffHeaderSize;
   const UInt32 bufSize = _header.OptHeaderSize + (UInt32)_header.NumSections * kSectionSize;
   _totalSize = optStart + bufSize;
-  CByteBuffer buffer(bufSize);
+  CByteArr buffer(bufSize);
 
   RINOK(ReadStream_FALSE(stream, buffer, bufSize))
   
@@ -2514,6 +2681,7 @@ HRESULT CHandler::Open2(IInStream *stream, IArchiveOpenCallback *callback)
   {
   RINOK(LoadDebugSections(stream, thereISDebug))
 
+  {
   const CDirLink &certLink = _optHeader.DirItems[kDirLink_Certificate];
   if (certLink.Size != 0)
   {
@@ -2524,6 +2692,25 @@ HRESULT CHandler::Open2(IInStream *stream, IArchiveOpenCallback *callback)
     sect.Set_Size_for_all(certLink.Size);
     sect.UpdateTotalSize(_totalSize);
   }
+  }
+
+    /*
+    {
+      const CDirLink &dl = _optHeader.DirItems[kDirLink_LOAD_CONFIG];
+      const unsigned k_Offset = _optHeader.Is64Bit() ? 0x90 : 0x64;
+      if (dl.Size && dl.Size < (1 << 12) && dl.Size >= k_Offset + 4)
+      {
+        CByteBuffer buffer2;
+        RINOK(LoadSubData(stream, dl, buffer2))
+        if (buffer2.Size() >= k_Offset + 4)
+        {
+          // if (GetUi32a(buffer2) == dl.Size)
+          _guard_Flags = GetUi32a(buffer2 + k_Offset);
+        }
+      }
+    }
+    */
+
 
   if (thereISDebug)
   {
@@ -2562,17 +2749,19 @@ HRESULT CHandler::Open2(IInStream *stream, IArchiveOpenCallback *callback)
   }
   }
 
-  if (_header.NumSymbols > 0 && _header.PointerToSymbolTable >= optStart)
+  if (_header.NumSymbols && _header.PointerToSymbolTable >= optStart)
   {
     if (_header.NumSymbols >= (1 << 24))
       return S_FALSE;
     UInt32 size = _header.NumSymbols * 18;
-    RINOK(InStream_SeekSet(stream, (UInt64)_header.PointerToSymbolTable + size))
-    Byte buf[4];
-    RINOK(ReadStream_FALSE(stream, buf, 4))
-    UInt32 size2 = Get32(buf);
+    UInt32 buf32[1];
+    RINOK(InStream_Seek_and_Read_FALSE(stream,
+        (UInt64)_header.PointerToSymbolTable + size, buf32, 4))
+    UInt32 size2 = GetUi32a(buf32);
     if (size2 >= (1 << 28))
       return S_FALSE;
+    if (size2 == 0)
+      size2 = 4; // We restore correct value of that field
     size += size2;
 
     CSection &sect = _sections.AddNew();
@@ -2654,6 +2843,7 @@ HRESULT CHandler::Open2(IInStream *stream, IArchiveOpenCallback *callback)
           if (item.Enabled)
           {
             CMixItem mixItem;
+            mixItem.Construct();
             mixItem.SectionIndex = (int)i;
             mixItem.ResourceIndex = (int)j;
             if (item.IsRcDataOrUnknown())
@@ -2717,6 +2907,7 @@ HRESULT CHandler::Open2(IInStream *stream, IArchiveOpenCallback *callback)
     }
     
     CMixItem mixItem;
+    mixItem.Construct();
     mixItem.SectionIndex = (int)i;
     _mixItems.Add(mixItem);
   }
@@ -2736,12 +2927,11 @@ HRESULT CHandler::Open2(IInStream *stream, IArchiveOpenCallback *callback)
 
   for (i = 0; i < _versionKeys.Size(); i++)
   {
-    if (i != 0)
-      _versionFullString.Add_LF();
     const CStringKeyValue &k = _versionKeys[i];
     _versionFullString += k.Key;
     _versionFullString += ": ";
     _versionFullString += k.Value;
+    _versionFullString.Add_LF();
   }
 
   {
@@ -2791,7 +2981,11 @@ void CHandler::CloseResources()
 
 Z7_COM7F_IMF(CHandler::Close())
 {
+  _header.OptHeaderSize = 0;
   _totalSize = 0;
+  _isRepro = false;
+  _val_DLLCHARACTERISTICS_EX = 0;
+  // _guard_Flags = 0;
   _checksumError = false;
   _sectionsError = false;
   _mainSubfile = -1;
@@ -2836,32 +3030,32 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
   }
   RINOK(extractCallback->SetTotal(totalSize))
 
-  CMyComPtr2_Create<ICompressCoder, NCompress::CCopyCoder> copyCoder;
+  NCompress::CCopyCoderBase copyCoder;
   CMyComPtr2_Create<ICompressProgressInfo, CLocalProgress> lps;
   lps->Init(extractCallback, false);
-  CMyComPtr2_Create<ISequentialInStream, CLimitedSequentialInStream> inStream;
-  inStream->SetStream(_stream);
 
   totalSize = 0;
   UInt64 currentItemSize;
   
   for (i = 0;; i++, totalSize += currentItemSize)
   {
-    lps->InSize = lps->OutSize = totalSize;
-    RINOK(lps->SetCur())
+    CLocalProgress *lps2 = lps.ClsPtr();
+    lps2->InSize = lps2->OutSize = totalSize;
+    RINOK(lps2->SetCur())
     if (i >= numItems)
       break;
     const Int32 askMode = testMode ?
         NExtract::NAskMode::kTest :
         NExtract::NAskMode::kExtract;
     const UInt32 index = allFilesMode ? i : indices[i];
-
+    bool isOk;
+    {
     CMyComPtr<ISequentialOutStream> outStream;
     RINOK(extractCallback->GetStream(index, &outStream, askMode))
     const CMixItem &mixItem = _mixItems[index];
 
     const CSection &sect = _sections[mixItem.SectionIndex];
-    bool isOk = true;
+    isOk = true;
     if (mixItem.StringIndex >= 0)
     {
       const CStringItem &item = _strings[mixItem.StringIndex];
@@ -2910,12 +3104,10 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
       
       RINOK(extractCallback->PrepareOperation(askMode))
       RINOK(InStream_SeekSet(_stream, sect.Pa))
-      inStream->Init(currentItemSize);
-      RINOK(copyCoder.Interface()->Code(inStream, outStream, NULL, NULL, lps))
-      isOk = (copyCoder->TotalSize == currentItemSize);
+      RINOK(copyCoder.Code(_stream, outStream, &currentItemSize, lps))
+      isOk = (copyCoder.TotalSize == currentItemSize);
     }
-    
-    outStream.Release();
+    }
     RINOK(extractCallback->SetOperationResult(isOk ?
         NExtract::NOperationResult::kOK :
         NExtract::NOperationResult::kDataError))
@@ -3344,41 +3536,38 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
     totalSize += _items[allFilesMode ? i : indices[i]].GetSize_Extract();
   RINOK(extractCallback->SetTotal(totalSize))
 
-  CMyComPtr2_Create<ICompressCoder, NCompress::CCopyCoder> copyCoder;
+  NCompress::CCopyCoderBase copyCoder;
   CMyComPtr2_Create<ICompressProgressInfo, CLocalProgress> lps;
   lps->Init(extractCallback, false);
-  CMyComPtr2_Create<ISequentialInStream, CLimitedSequentialInStream> inStream;
-  inStream->SetStream(_stream);
 
   totalSize = 0;
 
   for (i = 0;; i++)
   {
-    lps->InSize = lps->OutSize = totalSize;
-    RINOK(lps->SetCur())
+    CLocalProgress *lps2 = lps.ClsPtr();
+    lps2->InSize = lps2->OutSize = totalSize;
+    RINOK(lps2->SetCur())
     if (i >= numItems)
       break;
     int opRes;
     {
-    CMyComPtr<ISequentialOutStream> realOutStream;
-    const Int32 askMode = testMode ?
-        NExtract::NAskMode::kTest :
-        NExtract::NAskMode::kExtract;
-    const UInt32 index = allFilesMode ? i : indices[i];
-    const CSection &item = _items[index];
-    RINOK(extractCallback->GetStream(index, &realOutStream, askMode))
-    const UInt32 size = item.GetSize_Extract();
-    totalSize += size;
-    
-    if (!testMode && !realOutStream)
-      continue;
-    RINOK(extractCallback->PrepareOperation(askMode))
-    RINOK(InStream_SeekSet(_stream, item.Pa))
-    inStream->Init(size);
-    RINOK(copyCoder.Interface()->Code(inStream, realOutStream, NULL, NULL, lps))
-
-      opRes = (copyCoder->TotalSize == size) ?
-          NExtract::NOperationResult::kOK : (copyCoder->TotalSize < size) ?
+      CMyComPtr<ISequentialOutStream> realOutStream;
+      const Int32 askMode = testMode ?
+          NExtract::NAskMode::kTest :
+          NExtract::NAskMode::kExtract;
+      const UInt32 index = allFilesMode ? i : indices[i];
+      const CSection &item = _items[index];
+      RINOK(extractCallback->GetStream(index, &realOutStream, askMode))
+      const UInt32 size = item.GetSize_Extract();
+      totalSize += size;
+      if (!testMode && !realOutStream)
+        continue;
+      RINOK(extractCallback->PrepareOperation(askMode))
+      RINOK(InStream_SeekSet(_stream, item.Pa))
+      const UInt64 size64 = size;
+      RINOK(copyCoder.Code(_stream, realOutStream, &size64, lps))
+      opRes = (copyCoder.TotalSize == size) ?
+          NExtract::NOperationResult::kOK : (copyCoder.TotalSize < size) ?
           NExtract::NOperationResult::kUnexpectedEnd :
           NExtract::NOperationResult::kDataError;
     }

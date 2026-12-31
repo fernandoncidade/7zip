@@ -4,8 +4,6 @@ REPO_LANG_DIR = ..\..\..\..\Lang
 FM_LANG_DIR = $(O)\Lang
 UI_FILEMANAGER_LANG_DIR = ..\..\UI\FileManager\$(O)\Lang
 
-# CFLAGS = $(CFLAGS) -DZ7_LARGE_PAGES
-
 !include "../Format7zF/Arc.mak"
 
 !include "../../UI/FileManager/FM.mak"

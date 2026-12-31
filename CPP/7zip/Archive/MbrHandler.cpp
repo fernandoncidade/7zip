@@ -53,7 +53,12 @@ struct CChs
     SectCyl = p[1];
     Cyl8 = p[2];
   }
-  bool Check() const { return GetSector() > 0; }
+  bool Check() const
+  {
+    if ((Head | SectCyl | Cyl8) == 0)
+      return true;
+    return GetSector() > 0;
+  }
 };
 
 
@@ -434,7 +439,7 @@ const char *GetFileSystem(ISequentialInStream *stream, UInt64 partitionSize)
       {
         if (AllAreZeros(buf, kHeaderSize))
         {
-          CByteBuffer buffer(kHeaderSize2);
+          CByteArr buffer(kHeaderSize2);
           // memcpy(buffer, buf, kHeaderSize);
           if (ReadStream_FAIL(stream, buffer + kHeaderSize, kHeaderSize2 - kHeaderSize) == S_OK)
             if (Is_Udf(buffer))

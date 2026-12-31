@@ -114,7 +114,10 @@ static UString ParseDString(const Byte *data, unsigned size)
       }
     }
     else
-      return UString("[unknown]");
+    {
+      res = "[unknown]";
+      return res;
+    }
     *p = 0;
     res.ReleaseBuf_SetLen((unsigned)(p - (const wchar_t *)res));
   }
@@ -478,8 +481,8 @@ struct CFileId
 
 size_t CFileId::Parse(const Byte *p, size_t size)
 {
-  size_t processed = 0;
-  if (size < 38)
+  const unsigned k_FileId_FixedSize = 38;
+  if (size < k_FileId_FixedSize)
     return 0;
   CTag tag;
   if (tag.Parse(p, size) != S_OK)
@@ -493,23 +496,23 @@ size_t CFileId::Parse(const Byte *p, size_t size)
   const unsigned idLen = p[19];
   Icb.Parse(p + 20);
   const unsigned impLen = Get16(p + 36);
-  if (size < 38 + idLen + impLen)
+  if (size < k_FileId_FixedSize + idLen + impLen)
     return 0;
-  processed = 38;
+  size_t processed = k_FileId_FixedSize;
   // ImplUse.CopyFrom(p + processed, impLen);
   processed += impLen;
   Id.Parse(p + processed, idLen);
   processed += idLen;
   // const size_t processed2 = processed;
-  for (;(processed & 3) != 0; processed++)
-    if (p[processed] != 0)
+  for (; processed & 3; processed++)
+    if (processed >= size || p[processed])
       return 0;
   // some program can create non-standard UDF file where CrcLen doesn't include Padding data
   if ((size_t)tag.CrcLen + 16 != processed
       // && (size_t)tag.CrcLen + 16 != processed2 // we can enable this check to support non-standard UDF
       )
     return 0;
-  return (processed <= size) ? processed : 0;
+  return processed;
 }
 
 
@@ -552,7 +555,9 @@ HRESULT CInArchive::ReadFileItem(unsigned volIndex, unsigned fsIndex, const CLon
 
 // (fsIndex = -1) means that it's metadata file
 
-HRESULT CInArchive::ReadItem(unsigned volIndex, int fsIndex, const CLongAllocDesc &lad, bool isDir, int numRecurseAllowed)
+HRESULT CInArchive::ReadItem(const unsigned volIndex,
+    const int fsIndex, const CLongAllocDesc &lad,
+    const bool isDir, const int numRecurseAllowed)
 {
   if (Items.Size() >= kNumItemsMax)
     return S_FALSE;
@@ -564,7 +569,7 @@ HRESULT CInArchive::ReadItem(unsigned volIndex, int fsIndex, const CLongAllocDes
   if (size != vol.BlockSize)
     return S_FALSE;
 
-  CByteBuffer buf(size);
+  CByteArr buf(size);
   RINOK(ReadLad(volIndex, lad, buf))
 
   CTag tag;
@@ -677,6 +682,18 @@ HRESULT CInArchive::ReadItem(unsigned volIndex, int fsIndex, const CLongAllocDes
 
     if (!item.CheckChunkSizes() || !CheckItemExtents(volIndex, item))
       return S_FALSE;
+
+    if (item.Size)
+    {
+      const unsigned partitionRef = lad.Location.PartitionRef;
+      if (partitionRef >= vol.PartitionMaps.Size())
+        return S_FALSE;
+      const CPartition &part = Partitions[
+          vol.PartitionMaps[partitionRef].PartitionIndex];
+      if (item.Size > ((UInt64)part.Len << SecLogSize))
+        return S_FALSE;
+    }
+
     CByteBuffer buf2;
     RINOK(ReadFromFile(volIndex, item, buf2))
     item.Size = 0;
@@ -856,8 +873,10 @@ HRESULT CInArchive::Open2()
         }
     }
   }
-  
-  PhySize = (UInt32)(256 + 1) << SecLogSize;
+  {
+    const UInt32 temp = (UInt32)(256 + 1) << SecLogSize;
+    PhySize = temp;
+  }
   IsArc = true;
 
   // UDF 2.2.3  AnchorVolumeDescriptorPointer
@@ -1199,7 +1218,7 @@ HRESULT CInArchive::Open2()
     {
       if (nextExtent.GetLen() < 512)
         return S_FALSE;
-      CByteBuffer buf2(nextExtent.GetLen());
+      CByteArr buf2(nextExtent.GetLen());
       RINOK(ReadLad(volIndex, nextExtent, buf2))
       const Byte *p = buf2;
       const size_t size = nextExtent.GetLen();

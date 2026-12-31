@@ -40,6 +40,7 @@ static const Byte kProps[] =
 
 static const Byte kArcProps[] =
 {
+  kpidSubType,
   kpidComment,
   kpidCTime,
   kpidMTime,
@@ -51,12 +52,12 @@ IMP_IInArchive_ArcProps
 
 Z7_COM7F_IMF(CHandler::Open(IInStream *stream,
     const UInt64 * /* maxCheckStartPosition */,
-    IArchiveOpenCallback * /* openArchiveCallback */))
+    IArchiveOpenCallback *openCallback))
 {
   COM_TRY_BEGIN
   Close();
   {
-    RINOK(_archive.Open(stream))
+    RINOK(_archive.Open(stream, openCallback))
     _stream = stream;
   }
   return S_OK;
@@ -113,11 +114,16 @@ Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
 {
   COM_TRY_BEGIN
   NCOM::CPropVariant prop;
-  if (_stream)
+  if (_stream && _archive.MainVolDescIndex >= 0)
   {
   const CVolumeDescriptor &vol = _archive.VolDescs[_archive.MainVolDescIndex];
   switch (propID)
   {
+    case kpidSubType:
+    {
+      prop = vol.GetSubTypeName();
+      break;
+    }
     case kpidComment:
     {
       AString s;
@@ -134,7 +140,18 @@ Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
       AddProp_Size64(s, "VolumeSpaceSize", vol.Get_VolumeSpaceSize_inBytes());
       AddProp_Size64(s, "VolumeSetSize", vol.VolumeSetSize);
       AddProp_Size64(s, "VolumeSequenceNumber", vol.VolumeSequenceNumber);
-      
+
+      AddProp_Size64(s, "Descriptors", _archive.VolDescs.Size());
+      AddProp_Size64(s, "Open Descriptor", (unsigned)_archive.MainVolDescIndex);
+      FOR_VECTOR (i, _archive.VolDescs)
+      {
+        s += "  Descriptor_";
+        s.Add_UInt32(i);
+        s += ": ";
+        const CVolumeDescriptor &vd = _archive.VolDescs[i];
+        s += vd.GetSubTypeName();
+        s.Add_LF();
+      }
       prop = s;
       break;
     }
@@ -165,6 +182,8 @@ Z7_COM7F_IMF(CHandler::GetArchiveProperty(PROPID propID, PROPVARIANT *value))
         AddErrorMessage(s, "Self-linked directory");
       if (_archive.TooDeepDirs)
         AddErrorMessage(s, "Too deep directory levels");
+      if (_archive.TooBigMetadata)
+        AddErrorMessage(s, "Too big headers");
       if (!s.IsEmpty())
         prop = s;
       break;
@@ -343,19 +362,20 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
   }
   RINOK(extractCallback->SetTotal(totalSize))
 
+  NCompress::CCopyCoderBase copyCoder;
+  CMyComPtr2_Create<ICompressProgressInfo, CLocalProgress> lps;
+  lps->Init(extractCallback, false);
+
   UInt64 currentTotalSize = 0;
   UInt64 currentItemSize;
   
-  CMyComPtr2_Create<ICompressProgressInfo, CLocalProgress> lps;
-  lps->Init(extractCallback, false);
-  CMyComPtr2_Create<ICompressCoder, NCompress::CCopyCoder> copyCoder;
-  CMyComPtr2_Create<ISequentialInStream, CLimitedSequentialInStream> inStream;
-  inStream->SetStream(_stream);
-
   for (i = 0;; i++, currentTotalSize += currentItemSize)
   {
-    lps->InSize = lps->OutSize = currentTotalSize;
-    RINOK(lps->SetCur())
+    {
+      CLocalProgress *lps2 = lps.ClsPtr();
+      lps2->InSize = lps2->OutSize = currentTotalSize;
+      RINOK(lps2->SetCur())
+    }
     if (i >= numItems)
       break;
     currentItemSize = 0;
@@ -391,7 +411,6 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
       blockIndex = be.LoadRBA;
     }
    
-
     if (!testMode && !realOutStream)
       continue;
 
@@ -406,11 +425,14 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
         const CDir &item2 = ref.Dir->_subItems[ref.Index + e];
         if (item2.Size == 0)
           continue;
-        lps->InSize = lps->OutSize = currentTotalSize + offset;
+        {
+          CLocalProgress *lps2 = lps.ClsPtr();
+          lps2->InSize = lps2->OutSize = currentTotalSize + offset;
+        }
         RINOK(InStream_SeekSet(_stream, (UInt64)item2.ExtentLocation * kBlockSize))
-        inStream->Init(item2.Size);
-        RINOK(copyCoder.Interface()->Code(inStream, realOutStream, NULL, NULL, lps))
-        if (copyCoder->TotalSize != item2.Size)
+        const UInt64 size64 = item2.Size;
+        RINOK(copyCoder.Code(_stream, realOutStream, &size64, lps))
+        if (copyCoder.TotalSize != item2.Size)
         {
           opRes = NExtract::NOperationResult::kDataError;
           break;
@@ -421,12 +443,10 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
     else
     {
       RINOK(InStream_SeekSet(_stream, (UInt64)blockIndex * kBlockSize))
-      inStream->Init(currentItemSize);
-      RINOK(copyCoder.Interface()->Code(inStream, realOutStream, NULL, NULL, lps))
-      if (copyCoder->TotalSize != currentItemSize)
+      RINOK(copyCoder.Code(_stream, realOutStream, &currentItemSize, lps))
+      if (copyCoder.TotalSize != currentItemSize)
         opRes = NExtract::NOperationResult::kDataError;
     }
-    // realOutStream.Release();
   }
     RINOK(extractCallback->SetOperationResult(opRes))
   }

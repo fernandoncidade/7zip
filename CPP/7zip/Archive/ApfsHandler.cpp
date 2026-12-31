@@ -2011,7 +2011,7 @@ struct CDatabase
   HRESULT OpenVolume(const CObjectMap &omap, const oid_t fs_oid);
   HRESULT Open2();
 
-  HRESULT GetAttrStream(IInStream *apfsInStream, const CVol &vol,
+  HRESULT GetAttrStream_Local_NoRef(IInStream *apfsInStream, const CVol &vol,
       const CAttr &attr, ISequentialInStream **stream);
 
   HRESULT GetAttrStream_dstream(IInStream *apfsInStream, const CVol &vol,
@@ -2142,6 +2142,11 @@ HRESULT CDatabase::ReadMap(UInt64 oid, bool noHeader,
     if (map.bti.node_count > kNumItemsMax)
       return S_FALSE;
     if (map.bti.key_count > kNumItemsMax)
+      return S_FALSE;
+    if (map.bti.node_count > sb.block_count)
+      return S_FALSE;
+    if (map.Subtype == OBJECT_TYPE_OMAP &&
+        (bti.fixed.key_size != 16 || bti.fixed.val_size != 16))
       return S_FALSE;
   }
   else
@@ -3487,7 +3492,7 @@ static const CStatProp kProps[] =
   { NULL, kpidChangeTime, VT_FILETIME },
   { "Added Time", kpidAddTime, VT_FILETIME },
   { NULL, kpidMethod, VT_BSTR },
-  { NULL, kpidINode, VT_UI8 },
+  { NULL, kpidINode, VT_UI4 },
   { NULL, kpidLinks, VT_UI4 },
   { NULL, kpidSymLink, VT_BSTR },
   { NULL, kpidUserId, VT_UI4 },
@@ -3496,7 +3501,7 @@ static const CStatProp kProps[] =
  #ifdef APFS_SHOW_ALT_STREAMS
   { NULL, kpidIsAltStream, VT_BOOL },
  #endif
-  { "Parent iNode", kpidParentINode, VT_UI8 },
+  { "Parent iNode", kpidParentINode, VT_UI4 },
   { "Primary Name", kpidPrimeName, VT_BSTR },
   { "Generation", kpidGeneration, VT_UI4 },
   { "Written Size", kpidBytesWritten, VT_UI8 },
@@ -3829,7 +3834,7 @@ Z7_COM7F_IMF(CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT *val
      #ifdef APFS_SHOW_ALT_STREAMS
       if (ref.IsAltStream())
       {
-        // if (inode)
+        if (inode)
         {
           const CAttr &attr = inode->Attrs[(unsigned)ref.AttrIndex];
           ConvertUTF8ToUnicode(attr.Name, s);
@@ -4091,24 +4096,21 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
     RINOK(extractCallback->SetTotal(totalSize))
   }
 
-  UInt64 currentTotalSize = 0, currentItemSize = 0;
-  
+  NCompress::CCopyCoderBase copyCoder;
   CMyComPtr2_Create<ICompressProgressInfo, CLocalProgress> lps;
   lps->Init(extractCallback, false);
-
-  CMyComPtr2_Create<ICompressCoder, NCompress::CCopyCoder> copyCoder;
-
   // We don't know if zlib without Adler is allowed in APFS.
   // But zlib without Adler is allowed in HFS.
   // So here we allow apfs/zlib without Adler:
   NHfs::CDecoder decoder(true); // IsAdlerOptional
 
+  UInt64 currentTotalSize = 0, currentItemSize = 0;
   for (i = 0;; i++, currentTotalSize += currentItemSize)
   {
-    lps->InSize = currentTotalSize;
-    lps->OutSize = currentTotalSize;
-    RINOK(lps->SetCur())
-
+    CLocalProgress *lps2 = lps.ClsPtr();
+    lps2->InSize = currentTotalSize;
+    lps2->OutSize = currentTotalSize;
+    RINOK(lps2->SetCur())
     if (i >= numItems)
       break;
 
@@ -4179,7 +4181,7 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
             {
               const CAttr &attr = inode.Attrs[inode.ResourceIndex];
               forkSize = attr.GetSize();
-              GetAttrStream(_stream, vol, attr, &inStreamFork);
+              GetAttrStream_Local_NoRef(_stream, vol, attr, &inStreamFork);
             }
           }
           else
@@ -4222,20 +4224,20 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
             }
           }
           
-          RINOK(copyCoder.Interface()->Code(inStream,
+          RINOK(copyCoder.Code(inStream,
               hashStream.IsDefined() ?
                   hashStream.Interface() :
                   realOutStream.Interface(),
-              NULL, NULL, lps))
+              NULL, lps))
           opRes = NExtract::NOperationResult::kDataError;
-          if (copyCoder->TotalSize == currentItemSize)
+          if (copyCoder.TotalSize == currentItemSize)
           {
             opRes = NExtract::NOperationResult::kOK;
             if (hashStream.IsDefined())
               if (!hashStream->FinalCheck())
                 opRes = NExtract::NOperationResult::kCRCError;
           }
-          else if (copyCoder->TotalSize < currentItemSize)
+          else if (copyCoder.TotalSize < currentItemSize)
             opRes = NExtract::NOperationResult::kUnexpectedEnd;
         }
       }
@@ -4330,7 +4332,8 @@ Z7_COM7F_IMF(CHandler::GetStream(UInt32 index, ISequentialInStream **stream))
     {
       CMyComPtr2<ISequentialInStream, CBufInStream> streamTemp;
       streamTemp.Create_if_Empty();
-      streamTemp->Init(attr.Data, attr.Data.Size(), (IInArchive *)this);
+      IInArchive *inArchive = this;
+      streamTemp->Init(attr.Data, attr.Data.Size(), inArchive);
       *stream = streamTemp.Detach();
       return S_OK;
     }
@@ -4374,7 +4377,7 @@ Z7_COM7F_IMF(CHandler::GetStream(UInt32 index, ISequentialInStream **stream))
 
 
 
-HRESULT CDatabase::GetAttrStream(IInStream *apfsInStream, const CVol &vol,
+HRESULT CDatabase::GetAttrStream_Local_NoRef(IInStream *apfsInStream, const CVol &vol,
     const CAttr &attr, ISequentialInStream **stream)
 {
   *stream = NULL;
@@ -4382,7 +4385,7 @@ HRESULT CDatabase::GetAttrStream(IInStream *apfsInStream, const CVol &vol,
   {
     CMyComPtr2<ISequentialInStream, CBufInStream> streamTemp;
     streamTemp.Create_if_Empty();
-    streamTemp->Init(attr.Data, attr.Data.Size(), (IInArchive *)this);
+    streamTemp->Init(attr.Data, attr.Data.Size()); // we don't send IUnknown reference here
     *stream = streamTemp.Detach();
     return S_OK;
   }

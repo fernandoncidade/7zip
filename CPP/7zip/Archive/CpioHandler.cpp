@@ -271,7 +271,15 @@ API_FUNC_static_IsArc IsArc_Cpio(const Byte *p, size_t size)
     namePos = k_BinRecord_Size;
   }
 
-  if (mode >= (1 << 16))
+  /* In some older Unix systems, the mode_t type was implemented as
+     a 16-bit signed integer, and some cpio programs could perform
+     sign extension from bits[15] into the upper 16 bits of a 32-bit integer.
+     We support 0000, 0001, 1111 in 17 high bits [bit31 ... bit15]
+  */
+#define IS_CORRECT_cpio_Posix_mode(mode) \
+    (((UInt32)((mode) + (1u << 15)) < (UInt32)3 << 15))
+
+  if (!IS_CORRECT_cpio_Posix_mode(mode))
     return k_IsArc_Res_NO;
 
   /* v23.02: we have disabled rDevMinor check because real file
@@ -433,7 +441,7 @@ HRESULT CInArchive::GetNextItem()
     }
   }
 
-  if (item.Mode >= (1 << 16))
+  if (!IS_CORRECT_cpio_Posix_mode(item.Mode))
     return S_OK;
 
   /* v23.02: we have disabled rDevMinor check because real file
@@ -906,7 +914,7 @@ Z7_COM7F_IMF(CHandler::GetProperty(UInt32 index, PROPID propID, PROPVARIANT *val
         PropVariant_SetFrom_UnixTime(prop, item.MTime);
       break;
     }
-    case kpidPosixAttrib: prop = item.Mode; break;
+    case kpidPosixAttrib: prop = (UInt32)(item.Mode & 0xffff); break;
     case kpidINode: prop = item.inode; break;
     case kpidStreamId:
       if (!item.IsDir())
@@ -1027,21 +1035,19 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
   }
   RINOK(extractCallback->SetTotal(totalSize))
 
-  CMyComPtr2_Create<ICompressCoder, NCompress::CCopyCoder> copyCoder;
+  NCompress::CCopyCoderBase copyCoder;
   CMyComPtr2_Create<ICompressProgressInfo, CLocalProgress> lps;
   lps->Init(extractCallback, false);
-  CMyComPtr2_Create<ISequentialInStream, CLimitedSequentialInStream> inStream;
-  inStream->SetStream(_stream);
   CMyComPtr2_Create<ISequentialOutStream, COutStreamWithSum> outStreamSum;
 
-  UInt64 total_PackSize = 0;
-  UInt64 total_UnpackSize = 0;
+  UInt64 total_PackSize = 0, total_UnpackSize = 0;
 
   for (i = 0;; i++)
   {
-    lps->InSize = total_PackSize;
-    lps->OutSize = total_UnpackSize;
-    RINOK(lps->SetCur())
+    CLocalProgress * const lps2 = lps.ClsPtr();
+    lps2->InSize = total_PackSize;
+    lps2->OutSize = total_UnpackSize;
+    RINOK(lps2->SetCur())
     if (i >= numItems)
       break;
     const Int32 askMode = testMode ?
@@ -1070,11 +1076,10 @@ Z7_COM7F_IMF(CHandler::Extract(const UInt32 *indices, UInt32 numItems,
       RINOK(extractCallback->PrepareOperation(askMode))
     }
     RINOK(InStream_SeekSet(_stream, item.GetDataPosition()))
-    inStream->Init(item.Size);
-    RINOK(copyCoder.Interface()->Code(inStream, outStreamSum, NULL, NULL, lps))
+    RINOK(copyCoder.Code(_stream, outStreamSum, &item.Size, lps))
     outStreamSum->ReleaseStream();
     Int32 res = NExtract::NOperationResult::kDataError;
-    if (copyCoder->TotalSize == item.Size)
+    if (copyCoder.TotalSize == item.Size)
     {
       res = NExtract::NOperationResult::kOK;
       if (item.IsCrcFormat() && item.ChkSum != outStreamSum->GetChecksum())

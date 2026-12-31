@@ -165,7 +165,16 @@ static int Main2()
  
   #ifdef Z7_EXTERNAL_CODECS
   {
+#if defined(__clang__) && __clang_major__ >= 23
+    // stack memory associated with local variable '_externalCodecs' escapes
+    // to the global variable 'g_ExternalCodecs_Ptr' which will dangle
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wlifetime-safety-dangling-global"
+#endif
     g_ExternalCodecs_Ptr = &_externalCodecs;
+#if defined(__clang__) && __clang_major__ >= 23
+#pragma GCC diagnostic pop
+#endif
     UString s;
     codecs->GetCodecsErrorMessage(s);
     if (!s.IsEmpty())
@@ -173,7 +182,6 @@ static int Main2()
       if (!g_DisableUserQuestions)
         MessageBoxW(NULL, s, L"7-Zip", MB_ICONERROR);
     }
-  
   }
   #endif
 
@@ -450,7 +458,13 @@ int APIENTRY WinMain(HINSTANCE  hInstance, HINSTANCE /* hPrevInstance */,
   }
   catch(const CMessagePathException &e)
   {
-    ErrorMessage(e);
+    UString s (e.Message);
+    if (!e.Path.IsEmpty())
+    {
+      s.Add_LF();
+      s += e.Path;
+    }
+    ErrorMessage(s);
     return NExitCode::kUserError;
   }
   catch(const CSystemException &systemError)
