@@ -5,6 +5,7 @@
 #include "../../../../C/CpuArch.h"
 
 #include "../../MyVersion.h"
+#include "../../../../C/ForkVersion.h"
 
 #include "../Common/LoadCodecs.h"
 
@@ -49,9 +50,9 @@ bool CAboutDialog::OnInit()
   #endif
   SetItemText(IDT_ABOUT_VERSION, UString("7-Zip " MY_VERSION_CPU));
   SetItemText(IDT_ABOUT_DATE, LLL(MY_DATE));
-  SetItemText(IDT_ABOUT_FORK_VERSION, L"7-Zip 2026.3.22.0 (" LLL(MY_CPU_NAME) L")");
-  SetItemText(IDT_ABOUT_FORK_DATE, L"22/03/2026");
-  SetItemText(IDT_ABOUT_FORK_COPYRIGHT, L"Copyright (c) 2026 Fernando Nillsson Cidade");
+  SetItemText(IDT_ABOUT_FORK_VERSION, L"7-Zip " LLL(MY_FORK_VERSION) L" (" LLL(MY_CPU_NAME) L")");
+  SetItemText(IDT_ABOUT_FORK_DATE, LLL(MY_FORK_DATE));
+  SetItemText(IDT_ABOUT_FORK_COPYRIGHT, LLL(MY_FORK_COPYRIGHT));
   {
     UString s = LangString(IDT_ABOUT_INFO);
     if (s.IsEmpty())

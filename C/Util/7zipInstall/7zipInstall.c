@@ -34,6 +34,7 @@ typedef enum {
 #include "../../7zCrc.h"
 #include "../../7zFile.h"
 #include "../../7zVersion.h"
+#include "../../ForkVersion.h"
 #include "../../CpuArch.h"
 #include "../../DllSecur.h"
 
@@ -59,9 +60,6 @@ typedef enum {
 static LPCSTR const k_7zip = "7-Zip";
 
 static LPCWSTR const k_Reg_Software_7zip = L"Software\\7-Zip";
-static LPCWSTR const k_Fork_DisplayName = L"7-Zip 2026.3.22.0 (x64)";
-static LPCWSTR const k_Fork_DisplayVersion = L"2026.3.22.0";
-static LPCWSTR const k_Fork_Publisher = L"Fernando Nillsson Cidade";
 
 // #define Z7_64BIT_INSTALLER 1
 
@@ -69,7 +67,7 @@ static LPCWSTR const k_Fork_Publisher = L"Fernando Nillsson Cidade";
   #define Z7_64BIT_INSTALLER 1
 #endif
 
-#define k_7zip_with_Ver_base L"7-Zip " LLL(MY_VERSION)
+#define k_7zip_with_Ver_base L"7-Zip " LLL(MY_FORK_VERSION)
 
 #ifdef Z7_64BIT_INSTALLER
 
@@ -91,6 +89,10 @@ static LPCWSTR const k_Fork_Publisher = L"Fernando Nillsson Cidade";
 #endif
 
 #define k_7zip_with_Ver  k_7zip_with_Ver_base k_Postfix
+
+static LPCWSTR const k_Fork_DisplayName = k_7zip_with_Ver;
+static LPCWSTR const k_Fork_DisplayVersion = LLL(MY_FORK_VERSION);
+static LPCWSTR const k_Fork_Publisher = LLL(MY_FORK_AUTHOR);
 
 
 static LPCWSTR const k_7zip_with_Ver_str = k_7zip_with_Ver;
@@ -964,8 +966,8 @@ static void WriteShellEx(void)
 
       MyRegistry_SetDWORD(destKey, L"EstimatedSize", g_TotalSize >> 10);
       
-      MyRegistry_SetDWORD(destKey, L"VersionMajor", MY_VER_MAJOR);
-      MyRegistry_SetDWORD(destKey, L"VersionMinor", MY_VER_MINOR);
+      MyRegistry_SetDWORD(destKey, L"VersionMajor", MY_FORK_VER_MAJOR);
+      MyRegistry_SetDWORD(destKey, L"VersionMinor", MY_FORK_VER_MINOR);
   
       MyRegistry_SetString(destKey, L"Publisher", k_Fork_Publisher);
       

@@ -85,6 +85,24 @@
       }
     },
     {
+      "label": "7zip Sincronizar Versao do Fork",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "-DACTION=sync-version",
+        "-P",
+        "${workspaceFolder}/cmake/7zip-installer-task.cmake"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
       "label": "7zip Limpar Arquivos Regenerados",
       "type": "process",
       "command": "cmake",

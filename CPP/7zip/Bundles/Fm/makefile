@@ -97,9 +97,10 @@ $(UI_FILEMANAGER_PROGPATH): $(PROGPATH)
 	if not exist "..\..\UI\FileManager\$(O)" mkdir "..\..\UI\FileManager\$(O)"
 	copy /Y "$(PROGPATH)" "$(UI_FILEMANAGER_PROGPATH)" >nul
 
+$O\AboutDialog.obj: ../../UI/FileManager/AboutDialog.cpp ../../UI/FileManager/AboutDialog.h ../../../../C/ForkVersion.h
 $O\CompressDialog.obj: ../../UI/GUI/CompressDialog.cpp ../../UI/GUI/CompressDialog.h ../../UI/GUI/CompressDialogRes.h
 $O\CompressCall2.obj: ../../UI/Common/CompressCall2.cpp ../../UI/Common/Update.h ../../UI/GUI/UpdateGUI.h
 $O\Update.obj: ../../UI/Common/Update.cpp ../../UI/Common/Update.h
 $O\UpdateCallbackGUI.obj: ../../UI/GUI/UpdateCallbackGUI.cpp ../../UI/Common/Update.h ../../UI/GUI/UpdateCallbackGUI.h
 $O\UpdateGUI.obj: ../../UI/GUI/UpdateGUI.cpp ../../UI/Common/Update.h ../../UI/GUI/UpdateGUI.h ../../UI/GUI/CompressDialog.h ../../UI/GUI/CompressDialogRes.h
-$O\resource.res: resource.rc ../../UI/GUI/resource2.rc ../../UI/GUI/CompressDialog.rc ../../UI/GUI/CompressDialogRes.h ../../UI/FileManager/AboutDialog.rc ../../UI/FileManager/AboutDialogRes.h
+$O\resource.res: resource.rc ../../UI/GUI/resource2.rc ../../UI/GUI/CompressDialog.rc ../../UI/GUI/CompressDialogRes.h ../../UI/FileManager/AboutDialog.rc ../../UI/FileManager/AboutDialogRes.h ../../../../C/7zVersion.rc ../../../../C/7zVersion.h ../../../../C/ForkVersion.h

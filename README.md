@@ -1,8 +1,8 @@
-# 7-Zip Fork 2026.3.22.0
+# 7-Zip Fork v2026.12.31.0
 
-Fork customizado do 7-Zip, desenvolvido para consolidar melhorias funcionais, visuais e operacionais sobre a base do projeto original.
+Fork customizado do 7-Zip (base upstream **7-Zip 26.07**), desenvolvido para consolidar melhorias funcionais, visuais, de segurança e operacionais sobre a base do projeto original.
 
-Custom 7-Zip fork created to consolidate functional, visual, and operational improvements on top of the original project.
+Custom 7-Zip fork (upstream base **7-Zip 26.07**) created to consolidate functional, visual, security, and operational improvements on top of the original project.
 
 Projeto upstream: [7-zip.org](https://7-zip.org)  
 Fork repository: <https://github.com/fernandoncidade/7zip/tree/simultaneous_multiple_packaging?tab=readme-ov-file>
@@ -98,8 +98,8 @@ Ela passou a exibir:
 Conteudo adicional exibido:
 
 - `Esta versão refere-se a um fork, customizado para atender as necessidades do desenvolvedor abaixo.`
-- `7-Zip 2026.3.22.0 (x64)`
-- `22/03/2026`
+- `7-Zip 2026.12.31.0 (x64)`
+- `31/12/2026`
 - `Copyright (c) 2026 Fernando Nillsson Cidade`
 - `Repositório: https://github.com/fernandoncidade/7zip/tree/simultaneous_multiple_packaging?tab=readme-ov-file`
 - `O 7-Zip é um software grátis`
@@ -154,19 +154,27 @@ O fluxo de empacotamento foi reorganizado para produzir o instalador localmente,
 
 O build deste fork gera:
 
-- `dist\7z2026.3.22.0-x64.exe`
+- `dist\7z2026.12.31.0-x64.exe`
 
-### 5. Metadados no Painel de Controle
+### 5. Metadados no Painel de Controle e rótulos PE dos binários
 
 Ao instalar o pacote gerado por este fork, a entrada do Windows passa a exibir:
 
-- Nome: `7-Zip 2026.3.22.0 (x64)`
+- Nome: `7-Zip 2026.12.31.0 (x64)`
 - Editor: `Fernando Nillsson Cidade`
-- Versão: `2026.3.22.0`
+- Versão: `2026.12.31.0`
 
 Esses dados são gravados pelo instalador na chave:
 
 - `Software\Microsoft\Windows\CurrentVersion\Uninstall\7-Zip`
+
+Além disso, os recursos PE `VS_VERSION_INFO` de todos os binários compilados recebem automaticamente o rótulo do fork via `C\ForkVersion.h` (mantendo `FILEVERSION` em `26.7.0.0` para compatibilidade interna de validação de DLLs do 7-Zip):
+
+- `ProductName`: `7-Zip Fork v2026.12.31.0`
+- `ProductVersion`: `v2026.12.31.0 (7-Zip 26.07)`
+- `FileVersion`: `26.07 (Fork v2026.12.31.0)`
+- `FileDescription`: `<descrição original> (Fork v2026.12.31.0)`
+- Títulos das janelas de Setup e Uninstall: `7-Zip 2026.12.31.0 (x64) Setup` / `Uninstall`
 
 ### 6. Desinstalador
 
@@ -203,14 +211,32 @@ Isso reduz cenários como:
 - relink com objetos antigos e cabeçalhos novos
 - uso de diretórios `Lang` desatualizados ao lado do executável
 
+### 8. Sincronização com o upstream `ip7z/7zip` (`26.00` → `26.07`)
+
+O fork foi atualizado com todas as releases oficiais do repositório original entre `26.00` e `26.07` (325 arquivos atualizados, preservando integralmente as customizações do fork nos 6 arquivos sobrepostos):
+
+- **Formatos e recursos:** melhorias em ISO/Joliet, Compound, Z, Mach-O, arquivos divididos pelo `split` do Linux, CRAMFS e CPIO; suporte a *huge pages* (2 MB) no Linux; nova flag de extração `-spo[d|c|r]`.
+- **Correções nos decoders C:** ajustes em `7zArcIn.c` (7z) e `XzUnpacker_CodeFull` (XZ multi-bloco).
+- **Segurança (10 CVEs corrigidas):**
+  - `26.01`: `CVE-2026-48092`, `CVE-2026-48095`, `CVE-2026-48101`, `CVE-2026-48102`, `CVE-2026-48103`, `CVE-2026-48104`, `CVE-2026-48111`, `CVE-2026-48112`
+  - `26.02`: `CVE-2026-14266` (heap buffer overflow / RCE na descompressão XZ)
+  - `26.03`: `CVE-2026-58052` (preservação do *Mark-of-the-Web*)
+- **Histórico embutido:** `InstallerAssets\History.txt` atualizado com as entradas oficiais de `26.01` a `26.07`.
+
 ## Estrutura relevante do projeto
 
 - `CPP\`
   - código-fonte principal do 7-Zip
+- `C\ForkVersion.h`
+  - cabeçalho gerado automaticamente a partir de `cmake\fork-version.cmake` para rótulos PE e diálogos
 - `C\Util\7zipInstall\`
   - instalador
 - `C\Util\7zipUninstall\`
   - desinstalador
+- `cmake\`
+  - scripts CMake de build, limpeza e versionamento centralizado (`fork-version.cmake`, `7zip-installer-task.cmake`, `limpar_arquivos_regenerados.cmake`)
+- `.gitignore`
+  - regras ancoradas para ignorar diretórios regenerados de build e `/rascunho.cpp` (preservando `Asm\x86\`)
 - `Lang\`
   - base principal de idiomas
 - `InstallerAssets\`
@@ -219,6 +245,14 @@ Isso reduz cenários como:
   - documentação empacotada
 - `dist\`
   - saída final de build e distribuição
+
+## Versionamento centralizado do fork
+
+Para alterar a versão do fork em um único lugar, edite apenas:
+
+- `cmake\fork-version.cmake` (`FORK_VERSION`, `FORK_DATE`, `FORK_AUTHOR`, `FORK_COPYRIGHT`)
+
+`FORK_VERSION` aceita `"v2026.12.31.0"` ou `"2026.12.31.0"`. Ao executar qualquer tarefa de build em `.vscode\tasks.json` (ou `cmake -DACTION=sync-version`), o script atualiza automaticamente `C\ForkVersion.h`, invalida seletivamente os `.res` e `.obj` sensíveis à versão e aplica o novo rótulo ao instalador, ao desinstalador, ao Painel de Controle, à janela `Sobre` e aos recursos PE de todos os binários compilados.
 
 ## Como gerar o projeto
 
@@ -229,13 +263,15 @@ O fluxo principal de build do instalador está no script:
 ### Ações disponíveis
 
 - `build`
-  - compila os binários, monta o stage e gera o instalador
+  - sincroniza a versão (`cmake\fork-version.cmake` → `C\ForkVersion.h`), compila os binários, monta o stage e gera o instalador
 - `run`
   - executa o instalador já gerado
 - `build-run`
-  - compila e executa
+  - sincroniza a versão, compila e executa
 - `sync-lang`
   - normaliza e sincroniza os arquivos de idioma
+- `sync-version`
+  - atualiza apenas `C\ForkVersion.h` a partir de `cmake\fork-version.cmake`
 
 ### Exemplo
 
@@ -354,8 +390,8 @@ It now displays:
 Additional fork content:
 
 - `This version refers to a fork customized to meet the needs of the developer below.`
-- `7-Zip 2026.3.22.0 (x64)`
-- `22/03/2026`
+- `7-Zip 2026.12.31.0 (x64)`
+- `31/12/2026`
 - `Copyright (c) 2026 Fernando Nillsson Cidade`
 - `Repository: https://github.com/fernandoncidade/7zip/tree/simultaneous_multiple_packaging?tab=readme-ov-file`
 - `7-Zip is free software`
@@ -410,19 +446,27 @@ The packaging flow was reorganized to produce the installer locally without rely
 
 This fork now generates:
 
-- `dist\7z2026.3.22.0-x64.exe`
+- `dist\7z2026.12.31.0-x64.exe`
 
-### 5. Control Panel metadata
+### 5. Control Panel metadata and binary PE labels
 
 When the package generated by this fork is installed, the Windows entry shows:
 
-- Name: `7-Zip 2026.3.22.0 (x64)`
+- Name: `7-Zip 2026.12.31.0 (x64)`
 - Publisher: `Fernando Nillsson Cidade`
-- Version: `2026.3.22.0`
+- Version: `2026.12.31.0`
 
 These values are written by the installer to:
 
 - `Software\Microsoft\Windows\CurrentVersion\Uninstall\7-Zip`
+
+In addition, the PE `VS_VERSION_INFO` resources of all compiled binaries automatically receive the fork label via `C\ForkVersion.h` (keeping numeric `FILEVERSION` at `26.7.0.0` for 7-Zip's internal DLL compatibility check):
+
+- `ProductName`: `7-Zip Fork v2026.12.31.0`
+- `ProductVersion`: `v2026.12.31.0 (7-Zip 26.07)`
+- `FileVersion`: `26.07 (Fork v2026.12.31.0)`
+- `FileDescription`: `<original description> (Fork v2026.12.31.0)`
+- Setup and Uninstall window titles: `7-Zip 2026.12.31.0 (x64) Setup` / `Uninstall`
 
 ### 6. Uninstaller
 
@@ -459,14 +503,32 @@ This helps avoid cases such as:
 - relinking old objects with new headers
 - running local binaries with outdated `Lang` folders next to the executable
 
+### 8. Upstream `ip7z/7zip` sync (`26.00` → `26.07`)
+
+This fork was updated with all official upstream releases between `26.00` and `26.07` (325 files updated, preserving all fork customizations across the 6 overlapping files):
+
+- **Formats and features:** improved ISO/Joliet, Compound, Z, Mach-O, Linux `split`, CRAMFS, and CPIO handling; Linux huge pages (2 MB); new `-spo[d|c|r]` extraction output path switch.
+- **C decoder fixes:** fixes in `7zArcIn.c` (7z) and `XzUnpacker_CodeFull` (multi-block XZ streams).
+- **Security (10 CVEs fixed):**
+  - `26.01`: `CVE-2026-48092`, `CVE-2026-48095`, `CVE-2026-48101`, `CVE-2026-48102`, `CVE-2026-48103`, `CVE-2026-48104`, `CVE-2026-48111`, `CVE-2026-48112`
+  - `26.02`: `CVE-2026-14266` (XZ decompression heap buffer overflow / RCE)
+  - `26.03`: `CVE-2026-58052` (Mark-of-the-Web preservation)
+- **Bundled history:** `InstallerAssets\History.txt` updated with official `26.01`–`26.07` entries.
+
 ## Relevant project structure
 
 - `CPP\`
   - main 7-Zip source code
+- `C\ForkVersion.h`
+  - auto-generated header derived from `cmake\fork-version.cmake` for PE labels and dialogs
 - `C\Util\7zipInstall\`
   - installer
 - `C\Util\7zipUninstall\`
   - uninstaller
+- `cmake\`
+  - CMake build, cleanup, and centralized versioning scripts (`fork-version.cmake`, `7zip-installer-task.cmake`, `limpar_arquivos_regenerados.cmake`)
+- `.gitignore`
+  - anchored ignore rules for regenerated build directories and `/rascunho.cpp` (preserving `Asm\x86\`)
 - `Lang\`
   - main language base
 - `InstallerAssets\`
@@ -475,6 +537,14 @@ This helps avoid cases such as:
   - packaged documentation
 - `dist\`
   - final build and distribution output
+
+## Centralized fork versioning
+
+To bump the fork version in a single place, edit only:
+
+- `cmake\fork-version.cmake` (`FORK_VERSION`, `FORK_DATE`, `FORK_AUTHOR`, `FORK_COPYRIGHT`)
+
+`FORK_VERSION` accepts `"v2026.12.31.0"` or `"2026.12.31.0"`. Running any build task from `.vscode\tasks.json` (or `cmake -DACTION=sync-version`) automatically updates `C\ForkVersion.h`, selectively invalidates version-sensitive `.res`/`.obj` files, and applies the new label to the installer, uninstaller, Control Panel metadata, `About` dialog, and PE resources of all compiled binaries.
 
 ## How to build
 
@@ -485,13 +555,15 @@ The main installer build flow is handled by:
 ### Available actions
 
 - `build`
-  - compiles binaries, assembles the stage, and generates the installer
+  - syncs version (`cmake\fork-version.cmake` → `C\ForkVersion.h`), compiles binaries, assembles the stage, and generates the installer
 - `run`
   - runs the generated installer
 - `build-run`
-  - builds and runs
+  - syncs version, builds, and runs
 - `sync-lang`
   - normalizes and synchronizes language files
+- `sync-version`
+  - updates only `C\ForkVersion.h` from `cmake\fork-version.cmake`
 
 ### Example
 

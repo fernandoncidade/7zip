@@ -6,6 +6,7 @@ cmake_minimum_required(VERSION 3.21)
 #   cmake -DACTION=run -P cmake/7zip-installer-task.cmake
 #   cmake -DACTION=build-run -P cmake/7zip-installer-task.cmake
 #   cmake -DACTION=sync-lang -P cmake/7zip-installer-task.cmake
+#   cmake -DACTION=sync-version -P cmake/7zip-installer-task.cmake
 #
 # IMPORTANTE: passe sempre -DACTION=... ANTES de -P.
 
@@ -13,8 +14,8 @@ if(NOT DEFINED ACTION OR ACTION STREQUAL "")
   set(ACTION "build-run")
 endif()
 
-if(NOT ACTION MATCHES "^(build|run|build-run|sync-lang)$")
-  message(FATAL_ERROR "Acao invalida: '${ACTION}'. Valores permitidos: build, run, build-run, sync-lang.")
+if(NOT ACTION MATCHES "^(build|run|build-run|sync-lang|sync-version)$")
+  message(FATAL_ERROR "Acao invalida: '${ACTION}'. Valores permitidos: build, run, build-run, sync-lang, sync-version.")
 endif()
 
 if(NOT DEFINED REPO_ROOT OR REPO_ROOT STREQUAL "")
@@ -31,9 +32,71 @@ if(NOT DEFINED VCVARS_AMD64_X86 OR VCVARS_AMD64_X86 STREQUAL "")
   set(VCVARS_AMD64_X86 "C:/Program Files/Microsoft Visual Studio/18/Community/VC/Auxiliary/Build/vcvarsamd64_x86.bat")
 endif()
 
-if(NOT DEFINED RELEASE_BUILD OR RELEASE_BUILD STREQUAL "")
-  set(RELEASE_BUILD "2026.3.22.0")
+if(NOT DEFINED FORK_VERSION_FILE OR FORK_VERSION_FILE STREQUAL "")
+  set(FORK_VERSION_FILE "${CMAKE_CURRENT_LIST_DIR}/fork-version.cmake")
 endif()
+
+if(NOT EXISTS "${FORK_VERSION_FILE}")
+  file(TO_NATIVE_PATH "${FORK_VERSION_FILE}" _native_ver_file)
+  message(FATAL_ERROR "Arquivo de versao do fork nao encontrado: ${_native_ver_file}")
+endif()
+
+include("${FORK_VERSION_FILE}")
+
+if(NOT DEFINED FORK_DATE OR FORK_DATE STREQUAL "")
+  message(FATAL_ERROR "FORK_DATE nao definido em ${FORK_VERSION_FILE}")
+endif()
+if(NOT DEFINED FORK_AUTHOR OR FORK_AUTHOR STREQUAL "")
+  message(FATAL_ERROR "FORK_AUTHOR nao definido em ${FORK_VERSION_FILE}")
+endif()
+if(NOT DEFINED FORK_COPYRIGHT OR FORK_COPYRIGHT STREQUAL "")
+  message(FATAL_ERROR "FORK_COPYRIGHT nao definido em ${FORK_VERSION_FILE}")
+endif()
+
+function(parse_fork_version raw_ver)
+  string(STRIP "${raw_ver}" _clean)
+  string(REGEX REPLACE "^[vV]" "" _numbers "${_clean}")
+
+  if(NOT _numbers MATCHES "^([0-9]+)\\.([0-9]+)\\.([0-9]+)(\\.([0-9]+))?$")
+    message(FATAL_ERROR "Versao do fork invalida: '${raw_ver}'. Use o formato vAAAA.M.D.R ou AAAA.M.D.R.")
+  endif()
+
+  set(_major "${CMAKE_MATCH_1}")
+  set(_minor "${CMAKE_MATCH_2}")
+  set(_build "${CMAKE_MATCH_3}")
+  set(_rev "${CMAKE_MATCH_5}")
+  if(_rev STREQUAL "")
+    set(_rev "0")
+    set(_numbers "${_major}.${_minor}.${_build}.0")
+  endif()
+
+  foreach(_part_name IN ITEMS "major" "minor" "build" "rev")
+    set(_part_val "${_${_part_name}}")
+    if(_part_val GREATER 65535)
+      message(FATAL_ERROR "Componente '${_part_name}' (${_part_val}) da versao '${raw_ver}' excede o limite de 16 bits (65535) do rc.exe.")
+    endif()
+  endforeach()
+
+  set(FORK_VER_MAJOR "${_major}" PARENT_SCOPE)
+  set(FORK_VER_MINOR "${_minor}" PARENT_SCOPE)
+  set(FORK_VER_BUILD "${_build}" PARENT_SCOPE)
+  set(FORK_VER_REV "${_rev}" PARENT_SCOPE)
+  set(FORK_VERSION_NUMBERS "${_numbers}" PARENT_SCOPE)
+  set(FORK_VERSION_TAG "v${_numbers}" PARENT_SCOPE)
+endfunction()
+
+if(DEFINED RELEASE_BUILD AND NOT RELEASE_BUILD STREQUAL "")
+  set(_raw_fork_version "${RELEASE_BUILD}")
+else()
+  if(NOT DEFINED FORK_VERSION OR FORK_VERSION STREQUAL "")
+    message(FATAL_ERROR "FORK_VERSION nao definido em ${FORK_VERSION_FILE}")
+  endif()
+  set(_raw_fork_version "${FORK_VERSION}")
+endif()
+
+parse_fork_version("${_raw_fork_version}")
+set(RELEASE_BUILD "${FORK_VERSION_NUMBERS}")
+set(FORK_VERSION_HEADER "${REPO_ROOT}/C/ForkVersion.h")
 
 if(NOT DEFINED DIST_ROOT OR DIST_ROOT STREQUAL "")
   set(DIST_ROOT "D:/MISCELANEAS/VSCode/7zip/dist")
@@ -734,7 +797,65 @@ function(validate_installer_binary seven_zip_path)
   message(STATUS "[7zip Installer] Tamanho: ${_size} bytes")
 endfunction()
 
+function(sync_fork_version_header)
+  set(_content
+    "/* ForkVersion.h - Generated from cmake/fork-version.cmake */\n"
+    "#ifndef ZIP7_INC_FORK_VERSION_H\n"
+    "#define ZIP7_INC_FORK_VERSION_H\n"
+    "\n"
+    "#define MY_FORK_VER_MAJOR ${FORK_VER_MAJOR}\n"
+    "#define MY_FORK_VER_MINOR ${FORK_VER_MINOR}\n"
+    "#define MY_FORK_VER_BUILD ${FORK_VER_BUILD}\n"
+    "#define MY_FORK_VER_REV ${FORK_VER_REV}\n"
+    "#define MY_FORK_VERSION \"${FORK_VERSION_NUMBERS}\"\n"
+    "#define MY_FORK_VERSION_TAG \"${FORK_VERSION_TAG}\"\n"
+    "#define MY_FORK_DATE \"${FORK_DATE}\"\n"
+    "#define MY_FORK_AUTHOR \"${FORK_AUTHOR}\"\n"
+    "#define MY_FORK_COPYRIGHT \"${FORK_COPYRIGHT}\"\n"
+    "\n"
+    "#endif\n"
+  )
+  string(CONCAT _new_text ${_content})
+
+  set(_needs_update TRUE)
+  if(EXISTS "${FORK_VERSION_HEADER}")
+    file(READ "${FORK_VERSION_HEADER}" _old_text)
+    if(_old_text STREQUAL "${_new_text}")
+      set(_needs_update FALSE)
+    endif()
+  endif()
+
+  if(_needs_update)
+    file(WRITE "${FORK_VERSION_HEADER}" "${_new_text}")
+    message(STATUS "[7zip Installer] C/ForkVersion.h atualizado para ${FORK_VERSION_TAG} (${FORK_DATE}).")
+
+    set(_stale_targets
+      "${REPO_ROOT}/CPP/7zip/UI/Console/x64/resource.res"
+      "${REPO_ROOT}/CPP/7zip/UI/GUI/x64/resource.res"
+      "${REPO_ROOT}/CPP/7zip/Bundles/Fm/x64/resource.res"
+      "${REPO_ROOT}/CPP/7zip/Bundles/Fm/x64/AboutDialog.obj"
+      "${REPO_ROOT}/CPP/7zip/Bundles/Format7zF/x64/resource.res"
+      "${REPO_ROOT}/CPP/7zip/Bundles/SFXWin/x64/resource.res"
+      "${REPO_ROOT}/CPP/7zip/Bundles/SFXCon/x64/resource.res"
+      "${REPO_ROOT}/CPP/7zip/UI/Explorer/x64/resource.res"
+      "${REPO_ROOT}/CPP/7zip/UI/Explorer/x86/resource.res"
+      "${REPO_ROOT}/C/Util/7zipUninstall/x64/resource.res"
+      "${REPO_ROOT}/C/Util/7zipUninstall/x64/7zipUninstall.obj"
+      "${REPO_ROOT}/C/Util/7zipInstall/x64/resource.res"
+      "${REPO_ROOT}/C/Util/7zipInstall/x64/7zipInstall.obj"
+    )
+    foreach(_stale IN LISTS _stale_targets)
+      if(EXISTS "${_stale}")
+        file(REMOVE "${_stale}")
+      endif()
+    endforeach()
+  else()
+    message(STATUS "[7zip Installer] C/ForkVersion.h ja esta sincronizado: ${FORK_VERSION_TAG} (${FORK_DATE}).")
+  endif()
+endfunction()
+
 function(build_installer)
+  sync_fork_version_header()
   build_installer_artifacts()
 
   resolve_seven_zip_path(_seven_zip_path)
@@ -783,6 +904,8 @@ if(ACTION STREQUAL "build")
   build_installer()
 elseif(ACTION STREQUAL "run")
   run_installer()
+elseif(ACTION STREQUAL "sync-version")
+  sync_fork_version_header()
 elseif(ACTION STREQUAL "sync-lang")
   sync_custom_lang_entries()
   normalize_about_lang_entries()

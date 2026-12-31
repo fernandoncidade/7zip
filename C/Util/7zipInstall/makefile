@@ -39,8 +39,9 @@ OBJS = \
 
 !include "../../../CPP/Build.mak"
 
-$(MAIN_OBJS): $(*B).c
+$(MAIN_OBJS): $(*B).c ../../7zVersion.h ../../ForkVersion.h
 	$(COMPL_O1)
+$O\resource.res: resource.rc ../../7zVersion.rc ../../7zVersion.h ../../ForkVersion.h
 $(C_OBJS): ../../$(*B).c
 	$(COMPL_O1)
 

@@ -1,6 +1,6 @@
 # Release Notes: 7-Zip Fork
 
-**Version / Versão:** 2026.3.19.0  
+**Version / Versão:** v2026.12.31.0 (base upstream 7-Zip 26.07)  
 **Author / Autor:** Fernando Nillsson Cidade
 
 ## Languages
@@ -393,6 +393,73 @@ Além disso, este commit adiciona um fallback para `LangString_OnlyFromLangFile(
 
 O novo fallback inline mantém a interface do header consistente entre diferentes configurações, retornando string vazia quando a busca exclusiva por arquivo de idioma não está disponível. Isso não altera o comportamento esperado em builds localizados normais; apenas elimina a inconsistência percebida por análise estática e IntelliSense.
 
+## Atualização `v2026.12.31.0`
+
+**Data:** 31/12/2026  
+**Base upstream:** 7-Zip `26.07` (`c1cca6e`)  
+**Autor:** Fernando Nillsson Cidade
+
+Esta seção consolida todas as implementações, correções, integrações de segurança, migrações de build e ajustes de versionamento realizados no fork após a `2026.3.22.0` que ainda não estavam registrados neste arquivo, preservando integralmente as notas históricas anteriores (`2026.3.19.0` e `2026.3.22.0`).
+
+### 1. Modo `Arquivo separado por item`, roteamento por `HWND` e correções em `UpdateGUI.cpp` / `7zipUninstall.c` (commit `8b97f21`)
+
+- **Alternância explícita na janela `Adicionar ao arquivo compactado`:**
+  - preservado o fluxo padrão do 7-Zip (múltiplos itens selecionados → um único arquivo compactado);
+  - exposto o checkbox `Arquivo separado por item` (`IDX_COMPRESS_SEPARATE_ITEMS`) para alternar entre arquivo único e grupos independentes por item (até 64 itens selecionados);
+  - caminhos e quantidades configurados em cada modo são preservados ao alternar entre os modos.
+- **Roteamento seguro de controles dinâmicos por `HWND`:**
+  - substituídos os IDs dinâmicos com offset (`50000 + group * 100`, sujeitos a colisão/overflow de 16 bits no Win32) por 4 IDs fixos seguros abaixo de `0xFFFF`, armazenando e despachando eventos diretamente pelos `HWND`s em `CItemOutputGroup`.
+- **Sincronização de formato, SFX e caminhos:**
+  - sincronizados `FormatIndex`/`m_PrevFormat` e caminhos do modo inativo durante mudanças de formato e SFX;
+  - comparações de caminho padronizadas como *case-insensitive*.
+- **Correções em `CPP/7zip/UI/GUI/UpdateGUI.cpp`:**
+  - `AddUniquePath()` passou a delegar para `AddUniqueString()` (*case-insensitive*);
+  - adicionada verificação explícita do retorno de `MyGetFullPathName()`.
+- **Correções em `C/Util/7zipUninstall/7zipUninstall.c`:**
+  - preservação dos demais atributos de arquivo ao remover `FILE_ATTRIBUTE_READONLY`;
+  - inclusão de `PROCESS_VM_READ | PROCESS_VM_WRITE` em `OpenProcess()` para maior confiabilidade de `CreateRemoteThread()`.
+- **Localização:**
+  - adicionado o ID de idioma `4022` (`Separate archive per item` / `Arquivo separado por item`) nos 12 idiomas principais (`en.ttt`, `pt-br.txt`, `pt.txt`, `es.txt`, `fr.txt`, `de.txt`, `it.txt`, `ja.txt`, `ko.txt`, `ru.txt`, `zh-cn.txt`, `zh-tw.txt`).
+
+### 2. Integração do upstream `ip7z/7zip` (`26.00` → `26.07`, merge `a8b031d`)
+
+Foram integrados os 10 commits oficiais do repositório original `ip7z/7zip` desde a base `26.00` (`839151e`) até a `26.07` (`c1cca6e`), totalizando 325 arquivos alterados (3 adicionados, 1 removido, 321 modificados):
+
+- **26.01 (2026-04-27):** suporte a *huge pages* (2 MB) no Linux; nova flag de linha de comando `-spo[d|c|r]`; correção de 8 CVEs (`CVE-2026-48092`, `CVE-2026-48095`, `CVE-2026-48101`, `CVE-2026-48102`, `CVE-2026-48103`, `CVE-2026-48104`, `CVE-2026-48111`, `CVE-2026-48112`).
+- **26.02 (2026-06-25):** correção de `CVE-2026-14266` (*heap-based buffer overflow* / RCE na descompressão XZ).
+- **26.03 (2026-09-03):** melhorias em imagens Joliet ISO e arquivos Compound; correção de `CVE-2026-58052` (preservação do *Mark-of-the-Web*).
+- **26.04 (2026-10-05):** correções de bugs e vulnerabilidades.
+- **26.05 (2026-10-21):** melhorias na extração de arquivos Z e Mach-O; correções de bugs e vulnerabilidades.
+- **CI macOS (2026-11-06):** adição do workflow manual `.github/workflows/build.yml` para builds em macOS.
+- **26.06 (2026-11-06):** melhorias no suporte a arquivos divididos pelo utilitário `split` do Linux; correções de bugs e vulnerabilidades.
+- **26.07 (2026-12-29):** melhorias em ISO, CRAMFS e CPIO; correções nos decoders C de 7z (`7zArcIn.c`) e XZ multi-bloco (`XzUnpacker_CodeFull`).
+- **Mudanças estruturais upstream:** substituição de `CPP/Windows/Defs.h` por `CPP/Windows/WinDefs.h`, padronização `wchar_t` → `WCHAR`, anotações `Z7_lifetimebound`, definição explícita de `/STACK` em `CPP/Build.mak` e inclusão de `.gitattributes`.
+- **Preservação do fork nos 6 arquivos sobrepostos:** `C/Util/7zipInstall/7zipInstall.c`, `C/Util/7zipUninstall/7zipUninstall.c`, `CPP/7zip/Bundles/Fm/makefile`, `CPP/7zip/UI/GUI/CompressDialog.h`, `CPP/7zip/UI/GUI/makefile` e `CPP/Build.mak` (incluindo `rc $(RFLAGS) -fo$@ $(@B).rc`).
+- **Ativos do instalador:** `InstallerAssets/History.txt` atualizado com todas as entradas oficiais de `26.01` a `26.07` (CRLF preservado).
+
+### 3. Migração integral de PowerShell (`.ps1`) para CMake (`cmake/*.cmake`) e higiene Git (commit `fb9d921`)
+
+- Refatoração completa de `.vscode/7zip-installer-task.ps1` → `cmake/7zip-installer-task.cmake` e `.vscode/limpar_arquivos_regenerados.ps1` → `cmake/limpar_arquivos_regenerados.cmake` (com suporte a `-DWHATIF=ON` e `-DREPO_ROOT=...`), seguida da exclusão definitiva de todos os `.ps1` do repositório.
+- Invocação dos 10 builds `nmake`, concatenação binária e abertura do instalador via scripts `.cmd` temporários em `installer-full`, garantindo segurança de aspas no `cmd.exe` e compatibilidade com `$msCompile`.
+- Manipulação segura dos 93 arquivos em `Lang/` com escape de `;` e `\`, preservação de linhas vazias, UTF-8 sem BOM e finais de linha CRLF sem duplicar `\r`.
+- Atualização de `.vscode/tasks.json` para chamar `cmake -DACTION=... -P`, incluindo novas tarefas para `sync-lang` e limpeza de artefatos.
+- Atualização dos exemplos de build em `README.md` e das referências em `Arquivos para ajustar a VERSAO.txt`.
+- Criação de `.gitignore` ancorado cobrindo os diretórios de saída de build (`x64/`, `x86/`, `_tmp/`, `_o/`), extensões intermediárias/compiladas e `/rascunho.cpp`, mantendo `Asm/x86/` rastreado.
+- Remoção dos artefatos de build e de `rascunho.cpp` do rastreamento Git e enxugamento do histórico da branch remota (`.git` reduzido de 68,61 MB para 4,76 MB).
+
+### 4. Versionamento centralizado (`cmake/fork-version.cmake`) e rótulos automáticos nos binários (`v2026.12.31.0`)
+
+- Criado `cmake/fork-version.cmake` como **fonte única de verdade** para `FORK_VERSION`, `FORK_DATE`, `FORK_AUTHOR` e `FORK_COPYRIGHT` (aceitando formato com ou sem prefixo `v`, com validação de componentes 16 bits para o `rc.exe`).
+- `cmake/7zip-installer-task.cmake` passou a ler automaticamente `cmake/fork-version.cmake`, gerar/atualizar `C/ForkVersion.h` apenas quando houver mudança e invalidar seletivamente os `.res` e `.obj` sensíveis à versão (`AboutDialog.obj`, `7zipInstall.obj`, `7zipUninstall.obj`) nos 10 alvos.
+- Adicionada a ação `sync-version` e a tarefa `7zip Sincronizar Versao do Fork` em `.vscode/tasks.json`.
+- Integrado `C/ForkVersion.h` em:
+  - `C/7zVersion.rc`: `PRODUCTVERSION MY_FORK_VER`, `CompanyName`, `FileDescription`, `FileVersion`, `LegalCopyright`, `ProductName` e `ProductVersion` exibindo `v2026.12.31.0` (mantendo `FILEVERSION MY_VER` em `26,7,0,0` para compatibilidade com a checagem de versão de DLL em `7zipInstall.c`);
+  - `C/Util/7zipInstall/7zipInstall.c`: nome do instalador `dist/7z2026.12.31.0-x64.exe`, título `Setup`, `DisplayName`, `DisplayVersion`, `Publisher`, `VersionMajor` e `VersionMinor`;
+  - `C/Util/7zipUninstall/7zipUninstall.c`: título e mensagens da janela `Uninstall`;
+  - `CPP/7zip/UI/FileManager/AboutDialog.cpp`: versão, data e copyright do fork exibidos dinamicamente na janela `Sobre o 7-Zip`;
+  - `C/Util/7zipInstall/makefile`, `C/Util/7zipUninstall/makefile` e `CPP/7zip/Bundles/Fm/makefile`: dependências explícitas em `ForkVersion.h` e `7zVersion.rc`.
+- `Arquivos para ajustar a VERSAO.txt` atualizado para refletir o fluxo centralizado em `cmake/fork-version.cmake`.
+
 ## Autoria
 
 **Fernando Nillsson Cidade**
@@ -781,6 +848,73 @@ This commit also adds a fallback for `LangString_OnlyFromLangFile()` when `Z7_LA
 - in some IDE/IntelliSense configurations, `Z7_LANG` is not visible to the parser, which caused a false “identifier is undefined” diagnostic even though the real build configuration provides the symbol.
 
 The new inline fallback keeps the header interface consistent across configurations by returning an empty string when language-file-only lookup is unavailable. This does not change the intended behavior for normal localized builds; it only removes the configuration mismatch reported by static analysis and IntelliSense.
+
+## Release Update `v2026.12.31.0`
+
+**Date:** 2026-12-31  
+**Upstream base:** 7-Zip `26.07` (`c1cca6e`)  
+**Author:** Fernando Nillsson Cidade
+
+This section consolidates all implementations, fixes, security updates, build migrations, and versioning improvements made in this fork after `2026.3.22.0` that were not yet recorded in this file, while preserving the earlier historical notes (`2026.3.19.0` and `2026.3.22.0`).
+
+### 1. `Separate archive per item` toggle, `HWND` routing, and `UpdateGUI.cpp` / `7zipUninstall.c` fixes (commit `8b97f21`)
+
+- **Explicit toggle in `Add to Archive`:**
+  - preserved the default 7-Zip workflow (multiple selected items → single archive);
+  - exposed the `Separate archive per item` checkbox (`IDX_COMPRESS_SEPARATE_ITEMS`) to toggle between single-archive mode and independent per-item output groups (up to 64 selected items);
+  - paths and counts configured in each mode are preserved when toggling between modes.
+- **Safe dynamic control routing via `HWND`:**
+  - replaced dynamic offset control IDs (`50000 + group * 100`, prone to Win32 16-bit ID overflow/collision) with 4 fixed safe IDs below `0xFFFF` and direct `HWND` storage/dispatch in `CItemOutputGroup`.
+- **Format, SFX, and path synchronization:**
+  - synchronized `FormatIndex`/`m_PrevFormat` and inactive-mode paths on format/SFX changes;
+  - standardized path comparisons as case-insensitive.
+- **`CPP/7zip/UI/GUI/UpdateGUI.cpp` fixes:**
+  - delegated `AddUniquePath()` to `AddUniqueString()` (case-insensitive);
+  - checked the return value of `MyGetFullPathName()`.
+- **`C/Util/7zipUninstall/7zipUninstall.c` fixes:**
+  - preserved unrelated file attributes when clearing `FILE_ATTRIBUTE_READONLY`;
+  - added `PROCESS_VM_READ | PROCESS_VM_WRITE` to `OpenProcess()` for more reliable `CreateRemoteThread()` execution.
+- **Localization:**
+  - added language ID `4022` (`Separate archive per item`) in the 12 core languages (`en.ttt`, `pt-br.txt`, `pt.txt`, `es.txt`, `fr.txt`, `de.txt`, `it.txt`, `ja.txt`, `ko.txt`, `ru.txt`, `zh-cn.txt`, `zh-tw.txt`).
+
+### 2. Upstream `ip7z/7zip` integration (`26.00` → `26.07`, merge `a8b031d`)
+
+Integrated all 10 official commits from `ip7z/7zip` from base `26.00` (`839151e`) through `26.07` (`c1cca6e`), covering 325 changed files (3 added, 1 removed, 321 modified):
+
+- **26.01 (2026-04-27):** Linux huge pages (2 MB); new `-spo[d|c|r]` CLI switch; fixed 8 CVEs (`CVE-2026-48092`, `CVE-2026-48095`, `CVE-2026-48101`, `CVE-2026-48102`, `CVE-2026-48103`, `CVE-2026-48104`, `CVE-2026-48111`, `CVE-2026-48112`).
+- **26.02 (2026-06-25):** fixed `CVE-2026-14266` (XZ decompression heap-based buffer overflow / RCE).
+- **26.03 (2026-09-03):** improved Joliet ISO and Compound archive handling; fixed `CVE-2026-58052` (Mark-of-the-Web preservation).
+- **26.04 (2026-10-05):** bug and vulnerability fixes.
+- **26.05 (2026-10-21):** improved unpacking of Z archives and Mach-O files; bug and vulnerability fixes.
+- **macOS CI (2026-11-06):** added manual `.github/workflows/build.yml` workflow for macOS builds.
+- **26.06 (2026-11-06):** improved support for split files created by Linux `split`; bug and vulnerability fixes.
+- **26.07 (2026-12-29):** improved ISO, CRAMFS, and CPIO support; fixes in C decoders for 7z (`7zArcIn.c`) and multi-block XZ (`XzUnpacker_CodeFull`).
+- **Upstream structural changes:** replaced `CPP/Windows/Defs.h` with `CPP/Windows/WinDefs.h`, standardized `wchar_t` → `WCHAR`, added `Z7_lifetimebound` annotations, explicit `/STACK` linker flags in `CPP/Build.mak`, and `.gitattributes`.
+- **Fork customizations preserved across all 6 overlapping files:** `C/Util/7zipInstall/7zipInstall.c`, `C/Util/7zipUninstall/7zipUninstall.c`, `CPP/7zip/Bundles/Fm/makefile`, `CPP/7zip/UI/GUI/CompressDialog.h`, `CPP/7zip/UI/GUI/makefile`, and `CPP/Build.mak` (keeping `rc $(RFLAGS) -fo$@ $(@B).rc`).
+- **Installer assets:** `InstallerAssets/History.txt` updated with official `26.01`–`26.07` entries (CRLF preserved).
+
+### 3. Full migration from PowerShell (`.ps1`) to CMake (`cmake/*.cmake`) and Git hygiene (commit `fb9d921`)
+
+- Refactored `.vscode/7zip-installer-task.ps1` → `cmake/7zip-installer-task.cmake` and `.vscode/limpar_arquivos_regenerados.ps1` → `cmake/limpar_arquivos_regenerados.cmake` (with `-DWHATIF=ON` and `-DREPO_ROOT=...`), then permanently removed all `.ps1` scripts from the repository.
+- Executed the 10 `nmake` builds, binary concatenation, and installer launch via temporary `.cmd` scripts under `installer-full` for safe Windows quoting and live `$msCompile` output.
+- Safe manipulation of all 93 `Lang/` files with `;`/`\` escaping, empty-line preservation, UTF-8 without BOM, and CRLF line endings without duplicate `\r`.
+- Updated `.vscode/tasks.json` to invoke `cmake -DACTION=... -P`, adding tasks for `sync-lang` and build artifact cleanup.
+- Updated build examples in `README.md` and references in `Arquivos para ajustar a VERSAO.txt`.
+- Added anchored `.gitignore` covering regenerated build output directories (`x64/`, `x86/`, `_tmp/`, `_o/`), compiled/intermediate extensions, and `/rascunho.cpp`, while keeping `Asm/x86/` tracked.
+- Untracked build artifacts and `rascunho.cpp`, and pruned remote branch history (`.git` shrunk from 68.61 MB to 4.76 MB).
+
+### 4. Centralized versioning (`cmake/fork-version.cmake`) and automatic binary labels (`v2026.12.31.0`)
+
+- Added `cmake/fork-version.cmake` as the **single source of truth** for `FORK_VERSION`, `FORK_DATE`, `FORK_AUTHOR`, and `FORK_COPYRIGHT` (accepting versions with or without leading `v`, validating 16-bit numeric components for `rc.exe`).
+- `cmake/7zip-installer-task.cmake` now reads `cmake/fork-version.cmake`, generates/updates `C/ForkVersion.h` only when changed, and selectively invalidates version-sensitive `.res`/`.obj` outputs (`AboutDialog.obj`, `7zipInstall.obj`, `7zipUninstall.obj`) across all 10 build targets.
+- Added the `sync-version` action and the `7zip Sincronizar Versao do Fork` task in `.vscode/tasks.json`.
+- Wired `C/ForkVersion.h` into:
+  - `C/7zVersion.rc`: `PRODUCTVERSION MY_FORK_VER`, `CompanyName`, `FileDescription`, `FileVersion`, `LegalCopyright`, `ProductName`, and `ProductVersion` displaying `v2026.12.31.0` (preserving numeric `FILEVERSION MY_VER` at `26,7,0,0` for `7zipInstall.c` DLL version checks);
+  - `C/Util/7zipInstall/7zipInstall.c`: installer filename `dist/7z2026.12.31.0-x64.exe`, `Setup` title, `DisplayName`, `DisplayVersion`, `Publisher`, `VersionMajor`, and `VersionMinor`;
+  - `C/Util/7zipUninstall/7zipUninstall.c`: `Uninstall` window title and status messages;
+  - `CPP/7zip/UI/FileManager/AboutDialog.cpp`: dynamic fork version, date, and copyright in the `About 7-Zip` dialog;
+  - `C/Util/7zipInstall/makefile`, `C/Util/7zipUninstall/makefile`, and `CPP/7zip/Bundles/Fm/makefile`: explicit dependencies on `ForkVersion.h` and `7zVersion.rc`.
+- Updated `Arquivos para ajustar a VERSAO.txt` to document the centralized `cmake/fork-version.cmake` workflow.
 
 ## Authorship
 

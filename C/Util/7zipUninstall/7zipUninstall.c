@@ -32,6 +32,7 @@ typedef enum {
 #endif
 
 #include "../../7zVersion.h"
+#include "../../ForkVersion.h"
 
 #include "resource.h"
 
@@ -53,7 +54,7 @@ typedef enum {
   #define Z7_64BIT_INSTALLER 1
 #endif
 
-#define k_7zip_with_Ver_base L"7-Zip " LLL(MY_VERSION)
+#define k_7zip_with_Ver_base L"7-Zip " LLL(MY_FORK_VERSION)
 
 #ifdef Z7_64BIT_INSTALLER
 
