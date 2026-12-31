@@ -224,7 +224,7 @@ Isso reduz cenários como:
 
 O fluxo principal de build do instalador está no script:
 
-- `.vscode\7zip-installer-task.ps1`
+- `cmake\7zip-installer-task.cmake`
 
 ### Ações disponíveis
 
@@ -240,7 +240,13 @@ O fluxo principal de build do instalador está no script:
 ### Exemplo
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .vscode\7zip-installer-task.ps1 build
+cmake -DACTION=build -P cmake\7zip-installer-task.cmake
+```
+
+Para limpar artefatos regenerados de build (`x64`/`x86`/`_tmp`/`_o`), utilize:
+
+```powershell
+cmake -P cmake\limpar_arquivos_regenerados.cmake
 ```
 
 ## Resultado consolidado deste fork
@@ -474,7 +480,7 @@ This helps avoid cases such as:
 
 The main installer build flow is handled by:
 
-- `.vscode\7zip-installer-task.ps1`
+- `cmake\7zip-installer-task.cmake`
 
 ### Available actions
 
@@ -490,7 +496,13 @@ The main installer build flow is handled by:
 ### Example
 
 ```powershell
-pwsh -NoProfile -ExecutionPolicy Bypass -File .vscode\7zip-installer-task.ps1 build
+cmake -DACTION=build -P cmake\7zip-installer-task.cmake
+```
+
+To clean regenerated build artifacts (`x64`/`x86`/`_tmp`/`_o`), run:
+
+```powershell
+cmake -P cmake\limpar_arquivos_regenerados.cmake
 ```
 
 ## Consolidated result of this fork

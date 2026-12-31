@@ -4,14 +4,11 @@
     {
       "label": "7zip Instalador Completo Compilar",
       "type": "process",
-      "command": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+      "command": "cmake",
       "args": [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        "${workspaceFolder}\\.vscode\\7zip-installer-task.ps1",
-        "build"
+        "-DACTION=build",
+        "-P",
+        "${workspaceFolder}/cmake/7zip-installer-task.cmake"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -32,14 +29,11 @@
     {
       "label": "7zip Instalador Completo Executar",
       "type": "process",
-      "command": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+      "command": "cmake",
       "args": [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        "${workspaceFolder}\\.vscode\\7zip-installer-task.ps1",
-        "run"
+        "-DACTION=run",
+        "-P",
+        "${workspaceFolder}/cmake/7zip-installer-task.cmake"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -53,14 +47,11 @@
     {
       "label": "7zip Instalador Completo Compilar e Executar",
       "type": "process",
-      "command": "C:\\Program Files\\PowerShell\\7\\pwsh.exe",
+      "command": "cmake",
       "args": [
-        "-NoProfile",
-        "-ExecutionPolicy",
-        "Bypass",
-        "-File",
-        "${workspaceFolder}\\.vscode\\7zip-installer-task.ps1",
-        "build-run"
+        "-DACTION=build-run",
+        "-P",
+        "${workspaceFolder}/cmake/7zip-installer-task.cmake"
       ],
       "options": {
         "cwd": "${workspaceFolder}"
@@ -72,6 +63,41 @@
         "reveal": "always",
         "panel": "dedicated",
         "focus": true,
+        "clear": true
+      }
+    },
+    {
+      "label": "7zip Instalador Sincronizar Idiomas",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "-DACTION=sync-lang",
+        "-P",
+        "${workspaceFolder}/cmake/7zip-installer-task.cmake"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
+        "clear": true
+      }
+    },
+    {
+      "label": "7zip Limpar Arquivos Regenerados",
+      "type": "process",
+      "command": "cmake",
+      "args": [
+        "-P",
+        "${workspaceFolder}/cmake/limpar_arquivos_regenerados.cmake"
+      ],
+      "options": {
+        "cwd": "${workspaceFolder}"
+      },
+      "presentation": {
+        "reveal": "always",
+        "panel": "dedicated",
         "clear": true
       }
     }

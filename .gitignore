@@ -1,0 +1,25 @@
+# Regenerated build output directories (matches cmake/limpar_arquivos_regenerados.cmake)
+/C/Util/7zipInstall/x64/
+/C/Util/7zipUninstall/x64/
+/CPP/7zip/Bundles/*/x64/
+/CPP/7zip/Bundles/*/x86/
+/CPP/7zip/Bundles/*/_tmp/
+/CPP/7zip/Bundles/*/_o/
+/CPP/7zip/UI/*/x64/
+/CPP/7zip/UI/*/x86/
+/CPP/7zip/UI/*/_tmp/
+/CPP/7zip/UI/*/_o/
+
+# Compiled binary/intermediate artifacts
+*.obj
+*.pch
+*.res
+*.pdb
+*.ilk
+*.idb
+*.exp
+*.lib
+*.tlog
+
+# Local scratch file
+/rascunho.cpp
