@@ -384,6 +384,8 @@ Utilização de memória para descompressão:
 Eliminar ficheiros após compressão
 4021
 &Quantidade:
+4022
+Arquivo separado por item
 4040
 Armazenar ligações simbólicos
 Armazenar ligações físicas

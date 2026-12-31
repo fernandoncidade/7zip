@@ -384,6 +384,8 @@ Uso de memória pra descompressão:
 Apagar arquivos após a compressão
 4021
 &Quantidade:
+4022
+Arquivo separado por item
 4040
 Armazenar links simbólicos
 Armazenar links rígidos

@@ -46,6 +46,7 @@ static const UInt32 kLangIDs[] =
 {
   IDT_COMPRESS_ARCHIVE,
   IDT_COMPRESS_OUTPUT_PATHS_NUM,
+  IDX_COMPRESS_SEPARATE_ITEMS,
   IDT_COMPRESS_UPDATE_MODE,
   IDT_COMPRESS_FORMAT,
   IDT_COMPRESS_LEVEL,
@@ -165,20 +166,10 @@ static const unsigned kOutputPathLayoutMoveIds[] =
   IDHELP
 };
 
-static const unsigned kDynamicOutputGroupIdBase = 50000;
-static const unsigned kDynamicOutputGroupIdStep = 100;
-
-static unsigned GetDynamicGroupBase(unsigned groupIndex)
-{
-  return kDynamicOutputGroupIdBase + groupIndex * kDynamicOutputGroupIdStep;
-}
-
-static unsigned GetDynamicGroupItemLabelId(unsigned groupIndex) { return GetDynamicGroupBase(groupIndex) + 1; }
-static unsigned GetDynamicGroupCountLabelId(unsigned groupIndex) { return GetDynamicGroupBase(groupIndex) + 2; }
-static unsigned GetDynamicGroupCountComboId(unsigned groupIndex) { return GetDynamicGroupBase(groupIndex) + 3; }
-static unsigned GetDynamicGroupArchiveLabelId(unsigned groupIndex) { return GetDynamicGroupBase(groupIndex) + 4; }
-static unsigned GetDynamicGroupArchiveComboId(unsigned groupIndex, unsigned pathIndex) { return GetDynamicGroupBase(groupIndex) + 10 + pathIndex; }
-static unsigned GetDynamicGroupArchiveButtonId(unsigned groupIndex, unsigned pathIndex) { return GetDynamicGroupBase(groupIndex) + 20 + pathIndex; }
+static const unsigned kDynamicOutputStaticId = 50000;
+static const unsigned kDynamicOutputCountComboId = 50001;
+static const unsigned kDynamicOutputArchiveComboId = 50002;
+static const unsigned kDynamicOutputArchiveButtonId = 50003;
 
 static int FindArchivePathButtonIndex(unsigned id)
 {
@@ -636,12 +627,32 @@ bool CCompressDialog::OnInit()
     m_OutputPathCount.AddString_SetItemData(s, (LPARAM)i);
   }
 
-  ShowItem_Bool(IDX_COMPRESS_SEPARATE_ITEMS, false);
+  if (Info.ArcPaths.IsEmpty() && !Info.ArcPath.IsEmpty())
+    Info.ArcPaths.Add(Info.ArcPath);
+  _outputArcPaths = Info.ArcPaths;
+  if (_outputArcPaths.Size() > Z7_ARRAY_SIZE(kArchivePathComboIds))
+    _outputArcPaths.DeleteFrom(Z7_ARRAY_SIZE(kArchivePathComboIds));
 
-  if (IsMultiItemMode())
+  UString initPath = Info.ArcPath;
+  if (!_outputArcPaths.IsEmpty())
+    initPath = _outputArcPaths.Front();
+
+  UString fileName;
+  SetArcPathFields(initPath, fileName, true);
+  StartDirPrefix = DirPrefix;
+  SetArchiveName(fileName);
+  SyncPrimaryArcPathFromControl();
+
+  _singleOutputArcPaths = _outputArcPaths;
+  _singleOutputPathCount = _outputArcPaths.IsEmpty() ? 1 : (unsigned)_outputArcPaths.Size();
+  _singleDirPrefix = DirPrefix;
+
+  _separateItemMode = HasMultipleItems() && Info.SeparateItemArchives &&
+      Info.ItemPaths.Size() <= kMaxSeparateItemGroups;
+
+  if (_separateItemMode)
   {
     DirPrefix.Empty();
-    StartDirPrefix.Empty();
     InitItemOutputGroups();
     if (!_itemOutputGroups.IsEmpty())
       _outputArcPaths = _itemOutputGroups[0].ArcPaths;
@@ -653,34 +664,17 @@ bool CCompressDialog::OnInit()
     }
     if (_outputArcPaths.Size() > Z7_ARRAY_SIZE(kArchivePathComboIds))
       _outputArcPaths.DeleteFrom(Z7_ARRAY_SIZE(kArchivePathComboIds));
+    _outputPathCount = _outputArcPaths.IsEmpty() ? 1 : (unsigned)_outputArcPaths.Size();
     if (!_outputArcPaths.IsEmpty())
       m_ArchivePath.SetText(_outputArcPaths.Front());
+    CreateDynamicItemOutputControls();
+    ShowDynamicItemOutputControls(true);
+    UpdateOutputPathControls();
+    UpdateOutputPathLayout();
   }
   else
   {
-    if (Info.ArcPaths.IsEmpty() && !Info.ArcPath.IsEmpty())
-      Info.ArcPaths.Add(Info.ArcPath);
-    _outputArcPaths = Info.ArcPaths;
-    if (_outputArcPaths.Size() > Z7_ARRAY_SIZE(kArchivePathComboIds))
-      _outputArcPaths.DeleteFrom(Z7_ARRAY_SIZE(kArchivePathComboIds));
-
-    UString initPath = Info.ArcPath;
-    if (!_outputArcPaths.IsEmpty())
-      initPath = _outputArcPaths.Front();
-
-    UString fileName;
-    SetArcPathFields(initPath, fileName, true);
-    StartDirPrefix = DirPrefix;
-    SetArchiveName(fileName);
-    SyncPrimaryArcPathFromControl();
-  }
-
-  SetOutputPathCount(_outputArcPaths.IsEmpty() ? 1 : (unsigned)_outputArcPaths.Size(), false);
-  if (IsMultiItemMode())
-  {
-    CreateDynamicItemOutputControls();
-    UpdateOutputPathControls();
-    UpdateOutputPathLayout();
+    SetOutputPathCount(_singleOutputPathCount, false);
   }
   UpdateSeparateItemModeControls();
 
@@ -743,11 +737,11 @@ bool CCompressDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
     return true;
   }
 
-  if (IsMultiItemMode())
+  if (IsSeparateItemMode() && buttonHWND != NULL && buttonID == kDynamicOutputArchiveButtonId)
   {
     for (unsigned groupIndex = 1; groupIndex < _itemOutputGroups.Size(); groupIndex++)
       for (unsigned pathIndex = 0; pathIndex < kNumOutputPathRows; pathIndex++)
-        if (buttonID == GetDynamicGroupArchiveButtonId(groupIndex, pathIndex))
+        if (_itemOutputGroups[groupIndex].ArchiveButtonWnds[pathIndex] == buttonHWND)
         {
           BrowseItemOutputPath(groupIndex, pathIndex);
           return true;
@@ -756,6 +750,11 @@ bool CCompressDialog::OnButtonClicked(unsigned buttonID, HWND buttonHWND)
 
   switch (buttonID)
   {
+    case IDX_COMPRESS_SEPARATE_ITEMS:
+    {
+      OnButtonSeparateItems();
+      return true;
+    }
     case IDX_COMPRESS_SFX:
     {
       SetMethod(GetMethodID());
@@ -963,7 +962,7 @@ void CCompressDialog::OnButtonSFX()
   const bool prevWasSFX = !IsSFX();
   const int prevFormat = m_PrevFormat;
 
-  if (IsMultiItemMode())
+  if (IsSeparateItemMode())
   {
     SyncAllItemOutputGroupsFromControls();
     UpdateExtraArcPathsForFormatChange(prevFormat, prevWasSFX);
@@ -1045,6 +1044,18 @@ static bool CreateDialogChildWindow_Simple(
   return true;
 }
 
+static void MoveChildWindow_RECT(HWND hwnd, const RECT &r, bool repaint = false)
+{
+  if (hwnd != NULL)
+    ::MoveWindow(hwnd, r.left, r.top, RECT_SIZE_X(r), RECT_SIZE_Y(r), BoolToBOOL(repaint));
+}
+
+static void ShowChildWindow_Bool(HWND hwnd, bool show)
+{
+  if (hwnd != NULL)
+    ::ShowWindow(hwnd, show ? SW_SHOW : SW_HIDE);
+}
+
 
 void CCompressDialog::InitItemOutputGroups()
 {
@@ -1062,7 +1073,7 @@ void CCompressDialog::InitItemOutputGroups()
     FOR_VECTOR (i, Info.ItemOutputItemPaths)
     {
       FOR_VECTOR (k, _itemOutputGroups)
-        if (_itemOutputGroups[k].ItemPath == Info.ItemOutputItemPaths[i])
+        if (_itemOutputGroups[k].ItemPath.IsEqualTo_NoCase(Info.ItemOutputItemPaths[i]))
         {
           _itemOutputGroups[k].ArcPaths.Add(Info.ItemArcPaths[i]);
           break;
@@ -1144,7 +1155,7 @@ void CCompressDialog::InitOutputPathLayout()
 
 void CCompressDialog::CreateDynamicItemOutputControls()
 {
-  if (!IsMultiItemMode() || _itemOutputGroups.Size() <= 1)
+  if (!IsSeparateItemMode() || _itemOutputGroups.Size() <= 1)
     return;
 
   InitOutputPathLayout();
@@ -1161,51 +1172,85 @@ void CCompressDialog::CreateDynamicItemOutputControls()
 
   for (unsigned groupIndex = 1; groupIndex < _itemOutputGroups.Size(); groupIndex++)
   {
-    const unsigned itemLabelId = GetDynamicGroupItemLabelId(groupIndex);
-    if (GetItem(itemLabelId) != NULL)
+    CItemOutputGroup &group = _itemOutputGroups[groupIndex];
+    if (group.ItemLabelWnd != NULL)
       continue;
 
     NWindows::CWindow itemLabel;
-    CreateDialogChildWindow_Simple(itemLabel, TEXT("STATIC"), TEXT(""),
+    if (CreateDialogChildWindow_Simple(itemLabel, TEXT("STATIC"), TEXT(""),
         WS_CHILD | WS_VISIBLE | SS_NOPREFIX,
-        _outputTemplate_ItemLabelRect, *this, itemLabelId, labelFont);
+        _outputTemplate_ItemLabelRect, *this, kDynamicOutputStaticId, labelFont))
+      group.ItemLabelWnd = (HWND)itemLabel;
 
     NWindows::CWindow countText;
-    CreateDialogChildWindow_Simple(countText, TEXT("STATIC"), countLabelSys,
+    if (CreateDialogChildWindow_Simple(countText, TEXT("STATIC"), countLabelSys,
         WS_CHILD | WS_VISIBLE,
-        _outputTemplate_CountLabelRect, *this, GetDynamicGroupCountLabelId(groupIndex), labelFont);
+        _outputTemplate_CountLabelRect, *this, kDynamicOutputStaticId, labelFont))
+      group.CountLabelWnd = (HWND)countText;
 
     NWindows::NControl::CComboBox countCombo;
-    CreateDialogChildWindow_Simple(countCombo, TEXT("COMBOBOX"), TEXT(""),
+    if (CreateDialogChildWindow_Simple(countCombo, TEXT("COMBOBOX"), TEXT(""),
         WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | CBS_DROPDOWNLIST,
-        _outputTemplate_CountComboRect, *this, GetDynamicGroupCountComboId(groupIndex), comboFont);
-    for (unsigned i = 1; i <= kNumOutputPathRows; i++)
+        _outputTemplate_CountComboRect, *this, kDynamicOutputCountComboId, comboFont))
     {
-      wchar_t s[16];
-      ConvertUInt32ToString(i, s);
-      countCombo.AddString_SetItemData(s, (LPARAM)i);
+      group.CountComboWnd = (HWND)countCombo;
+      for (unsigned i = 1; i <= kNumOutputPathRows; i++)
+      {
+        wchar_t s[16];
+        ConvertUInt32ToString(i, s);
+        countCombo.AddString_SetItemData(s, (LPARAM)i);
+      }
     }
 
     NWindows::CWindow archiveText;
-    CreateDialogChildWindow_Simple(archiveText, TEXT("STATIC"), archiveLabelSys,
+    if (CreateDialogChildWindow_Simple(archiveText, TEXT("STATIC"), archiveLabelSys,
         WS_CHILD | WS_VISIBLE,
-        _outputTemplate_ArchiveLabelRect, *this, GetDynamicGroupArchiveLabelId(groupIndex), labelFont);
+        _outputTemplate_ArchiveLabelRect, *this, kDynamicOutputStaticId, labelFont))
+      group.ArchiveLabelWnd = (HWND)archiveText;
 
     for (unsigned pathIndex = 0; pathIndex < kNumOutputPathRows; pathIndex++)
     {
       NWindows::NControl::CComboBox combo;
-      CreateDialogChildWindow_Simple(combo, TEXT("COMBOBOX"), TEXT(""),
+      if (CreateDialogChildWindow_Simple(combo, TEXT("COMBOBOX"), TEXT(""),
           WS_CHILD | WS_VISIBLE | WS_VSCROLL | WS_TABSTOP | CBS_DROPDOWN | CBS_AUTOHSCROLL,
           _outputTemplate_ArchiveComboRects[pathIndex], *this,
-          GetDynamicGroupArchiveComboId(groupIndex, pathIndex), comboFont);
-      for (unsigned i = 0; i < m_RegistryInfo.ArcPaths.Size() && i < kHistorySize; i++)
-        combo.AddString(m_RegistryInfo.ArcPaths[i]);
+          kDynamicOutputArchiveComboId, comboFont))
+      {
+        group.ArchiveComboWnds[pathIndex] = (HWND)combo;
+        for (unsigned i = 0; i < m_RegistryInfo.ArcPaths.Size() && i < kHistorySize; i++)
+          combo.AddString(m_RegistryInfo.ArcPaths[i]);
+      }
 
       NWindows::CWindow button;
-      CreateDialogChildWindow_Simple(button, TEXT("BUTTON"), TEXT("..."),
+      if (CreateDialogChildWindow_Simple(button, TEXT("BUTTON"), TEXT("..."),
           WS_CHILD | WS_VISIBLE | WS_TABSTOP,
           _outputTemplate_ArchiveButtonRects[pathIndex], *this,
-          GetDynamicGroupArchiveButtonId(groupIndex, pathIndex), labelFont);
+          kDynamicOutputArchiveButtonId, labelFont))
+        group.ArchiveButtonWnds[pathIndex] = (HWND)button;
+    }
+  }
+}
+
+
+void CCompressDialog::ShowDynamicItemOutputControls(bool show)
+{
+  for (unsigned groupIndex = 1; groupIndex < _itemOutputGroups.Size(); groupIndex++)
+  {
+    const CItemOutputGroup &group = _itemOutputGroups[groupIndex];
+    if (group.ItemLabelWnd == NULL)
+      continue;
+
+    ShowChildWindow_Bool(group.ItemLabelWnd, show);
+    ShowChildWindow_Bool(group.CountLabelWnd, show);
+    ShowChildWindow_Bool(group.CountComboWnd, show);
+    ShowChildWindow_Bool(group.ArchiveLabelWnd, show);
+
+    const unsigned count = group.ArcPaths.IsEmpty() ? 1 : (unsigned)group.ArcPaths.Size();
+    for (unsigned pathIndex = 0; pathIndex < kNumOutputPathRows; pathIndex++)
+    {
+      const bool showRow = show && (pathIndex < count);
+      ShowChildWindow_Bool(group.ArchiveComboWnds[pathIndex], showRow);
+      ShowChildWindow_Bool(group.ArchiveButtonWnds[pathIndex], showRow);
     }
   }
 }
@@ -1214,7 +1259,7 @@ void CCompressDialog::CreateDynamicItemOutputControls()
 void CCompressDialog::LayoutItemOutputGroups()
 {
   InitOutputPathLayout();
-  if (!_outputLayout_Inited || !IsMultiItemMode())
+  if (!_outputLayout_Inited || !IsSeparateItemMode())
     return;
 
   const int templateTop = _outputTemplate_ItemLabelRect.top;
@@ -1227,43 +1272,44 @@ void CCompressDialog::LayoutItemOutputGroups()
   int currentTop = templateTop;
   for (unsigned groupIndex = 0; groupIndex < _itemOutputGroups.Size(); groupIndex++)
   {
-    const unsigned count = _itemOutputGroups[groupIndex].ArcPaths.IsEmpty() ? 1 :
-        (unsigned)_itemOutputGroups[groupIndex].ArcPaths.Size();
+    const CItemOutputGroup &group = _itemOutputGroups[groupIndex];
+    const unsigned count = group.ArcPaths.IsEmpty() ? 1 :
+        (unsigned)group.ArcPaths.Size();
     const int deltaY = currentTop - templateTop;
 
-    if (groupIndex > 0 && GetItem(GetDynamicGroupItemLabelId(groupIndex)) != NULL)
+    if (groupIndex > 0 && group.ItemLabelWnd != NULL)
     {
       RECT r = _outputTemplate_ItemLabelRect;
       r.top += deltaY;
       r.bottom += deltaY;
-      MoveItem_RECT(GetDynamicGroupItemLabelId(groupIndex), r, false);
+      MoveChildWindow_RECT(group.ItemLabelWnd, r, false);
 
       r = _outputTemplate_CountLabelRect;
       r.top += deltaY;
       r.bottom += deltaY;
-      MoveItem_RECT(GetDynamicGroupCountLabelId(groupIndex), r, false);
+      MoveChildWindow_RECT(group.CountLabelWnd, r, false);
 
       r = _outputTemplate_CountComboRect;
       r.top += deltaY;
       r.bottom += deltaY;
-      MoveItem_RECT(GetDynamicGroupCountComboId(groupIndex), r, false);
+      MoveChildWindow_RECT(group.CountComboWnd, r, false);
 
       r = _outputTemplate_ArchiveLabelRect;
       r.top += deltaY;
       r.bottom += deltaY;
-      MoveItem_RECT(GetDynamicGroupArchiveLabelId(groupIndex), r, false);
+      MoveChildWindow_RECT(group.ArchiveLabelWnd, r, false);
 
       for (unsigned pathIndex = 0; pathIndex < kNumOutputPathRows; pathIndex++)
       {
         r = _outputTemplate_ArchiveComboRects[pathIndex];
         r.top += deltaY;
         r.bottom += deltaY;
-        MoveItem_RECT(GetDynamicGroupArchiveComboId(groupIndex, pathIndex), r, false);
+        MoveChildWindow_RECT(group.ArchiveComboWnds[pathIndex], r, false);
 
         r = _outputTemplate_ArchiveButtonRects[pathIndex];
         r.top += deltaY;
         r.bottom += deltaY;
-        MoveItem_RECT(GetDynamicGroupArchiveButtonId(groupIndex, pathIndex), r, false);
+        MoveChildWindow_RECT(group.ArchiveButtonWnds[pathIndex], r, false);
       }
     }
 
@@ -1301,7 +1347,7 @@ void CCompressDialog::UpdateOutputPathLayout()
   if (!_outputLayout_Inited || _outputPathRowStep == 0)
     return;
 
-  if (IsMultiItemMode())
+  if (IsSeparateItemMode())
   {
     LayoutItemOutputGroups();
     return;
@@ -1332,7 +1378,7 @@ void CCompressDialog::UpdateOutputPathLayout()
 
 void CCompressDialog::UpdateOutputPathControls()
 {
-  if (IsMultiItemMode())
+  if (IsSeparateItemMode())
   {
     UpdateItemOutputGroupControls(0);
     for (unsigned i = 1; i < _itemOutputGroups.Size(); i++)
@@ -1383,36 +1429,125 @@ void CCompressDialog::UpdateItemOutputGroupControls(unsigned groupIndex)
     return;
   }
 
-  if (GetItem(GetDynamicGroupItemLabelId(groupIndex)) == NULL)
+  if (group.ItemLabelWnd == NULL)
     return;
 
-  SetItemText(GetDynamicGroupItemLabelId(groupIndex), group.ItemPath);
+  NWindows::CWindow(group.ItemLabelWnd).SetText(group.ItemPath);
 
-  NWindows::NControl::CComboBox countCombo;
-  countCombo.Attach(GetItem(GetDynamicGroupCountComboId(groupIndex)));
-  countCombo.SetCurSel((int)count - 1);
+  if (group.CountComboWnd != NULL)
+  {
+    NWindows::NControl::CComboBox countCombo;
+    countCombo.Attach(group.CountComboWnd);
+    countCombo.SetCurSel((int)count - 1);
+  }
 
   for (unsigned pathIndex = 0; pathIndex < kNumOutputPathRows; pathIndex++)
   {
     const bool show = (pathIndex < count);
-    ShowItem_Bool(GetDynamicGroupArchiveComboId(groupIndex, pathIndex), show);
-    ShowItem_Bool(GetDynamicGroupArchiveButtonId(groupIndex, pathIndex), show);
+    ShowChildWindow_Bool(group.ArchiveComboWnds[pathIndex], show);
+    ShowChildWindow_Bool(group.ArchiveButtonWnds[pathIndex], show);
 
-    NWindows::NControl::CComboBox combo;
-    combo.Attach(GetItem(GetDynamicGroupArchiveComboId(groupIndex, pathIndex)));
+    if (group.ArchiveComboWnds[pathIndex] != NULL)
+    {
+      NWindows::NControl::CComboBox combo;
+      combo.Attach(group.ArchiveComboWnds[pathIndex]);
 
-    UString path;
-    if (pathIndex < group.ArcPaths.Size())
-      path = group.ArcPaths[pathIndex];
-    combo.SetText(path);
+      UString path;
+      if (pathIndex < group.ArcPaths.Size())
+        path = group.ArcPaths[pathIndex];
+      combo.SetText(path);
+    }
   }
 }
 
 
 void CCompressDialog::UpdateSeparateItemModeControls()
 {
-  ShowItem_Bool(IDX_COMPRESS_SEPARATE_ITEMS, false);
+  const bool hasMulti = HasMultipleItems();
+  ShowItem_Bool(IDX_COMPRESS_SEPARATE_ITEMS, hasMulti);
+  EnableItem(IDX_COMPRESS_SEPARATE_ITEMS, hasMulti);
+  CheckButton(IDX_COMPRESS_SEPARATE_ITEMS, IsSeparateItemMode());
   RefreshArchivePathInfo();
+}
+
+
+void CCompressDialog::OnButtonSeparateItems()
+{
+  if (!HasMultipleItems())
+  {
+    _separateItemMode = false;
+    CheckButton(IDX_COMPRESS_SEPARATE_ITEMS, false);
+    return;
+  }
+
+  const bool wantSeparate = IsButtonCheckedBool(IDX_COMPRESS_SEPARATE_ITEMS);
+  if (wantSeparate == _separateItemMode)
+    return;
+
+  if (wantSeparate)
+  {
+    if (Info.ItemPaths.Size() > kMaxSeparateItemGroups)
+    {
+      CheckButton(IDX_COMPRESS_SEPARATE_ITEMS, false);
+      UString msg = L"Too many selected items for separate per-item output groups (maximum: ";
+      msg.Add_UInt32(kMaxSeparateItemGroups);
+      msg += L").";
+      MessageBoxError(msg);
+      return;
+    }
+
+    SyncPrimaryArcPathFromControl();
+    SyncExtraArcPathsFromControls();
+    _singleOutputArcPaths = _outputArcPaths;
+    _singleOutputPathCount = _outputPathCount;
+    _singleDirPrefix = DirPrefix;
+
+    _separateItemMode = true;
+    DirPrefix.Empty();
+    if (_itemOutputGroups.IsEmpty())
+      InitItemOutputGroups();
+    if (!_itemOutputGroups.IsEmpty())
+    {
+      _outputArcPaths = _itemOutputGroups[0].ArcPaths;
+      _outputPathCount = _outputArcPaths.IsEmpty() ? 1 : (unsigned)_outputArcPaths.Size();
+    }
+    else
+      _outputPathCount = 1;
+
+    CreateDynamicItemOutputControls();
+    ShowDynamicItemOutputControls(true);
+    UpdateOutputPathControls();
+    UpdateSeparateItemModeControls();
+    UpdateOutputPathLayout();
+  }
+  else
+  {
+    SyncAllItemOutputGroupsFromControls();
+    ShowDynamicItemOutputControls(false);
+
+    _separateItemMode = false;
+    _outputArcPaths = _singleOutputArcPaths;
+    _outputPathCount = _singleOutputPathCount;
+    if (_outputPathCount < 1)
+      _outputPathCount = 1;
+    if (_outputPathCount > kNumOutputPathRows)
+      _outputPathCount = kNumOutputPathRows;
+    DirPrefix = _singleDirPrefix;
+
+    if (!_outputArcPaths.IsEmpty())
+      SetArcPathFields(_outputArcPaths.Front());
+    else if (!Info.ArcPath.IsEmpty())
+    {
+      UString fileName;
+      SetArcPathFields(Info.ArcPath, fileName, true);
+      SetArchiveName(fileName);
+      SyncPrimaryArcPathFromControl();
+    }
+
+    UpdateOutputPathControls();
+    UpdateSeparateItemModeControls();
+    UpdateOutputPathLayout();
+  }
 }
 
 
@@ -1459,7 +1594,7 @@ void CCompressDialog::BuildItemArcPath(const UString &inputPath, UString &path)
 
 void CCompressDialog::SyncItemOutputGroupFromControls(unsigned groupIndex)
 {
-  if (!IsMultiItemMode() || groupIndex >= _itemOutputGroups.Size())
+  if (!IsSeparateItemMode() || groupIndex >= _itemOutputGroups.Size())
     return;
 
   CItemOutputGroup &group = _itemOutputGroups[groupIndex];
@@ -1467,10 +1602,10 @@ void CCompressDialog::SyncItemOutputGroupFromControls(unsigned groupIndex)
   unsigned count = (group.ArcPaths.IsEmpty() ? 1 : (unsigned)group.ArcPaths.Size());
   if (groupIndex == 0)
     count = _outputPathCount;
-  else
+  else if (group.CountComboWnd != NULL)
   {
     NWindows::NControl::CComboBox countCombo;
-    countCombo.Attach(GetItem(GetDynamicGroupCountComboId(groupIndex)));
+    countCombo.Attach(group.CountComboWnd);
     const int sel = countCombo.GetCurSel();
     if (sel >= 0)
       count = (unsigned)sel + 1;
@@ -1516,8 +1651,10 @@ void CCompressDialog::SyncItemOutputGroupFromControls(unsigned groupIndex)
     }
     else
     {
+      if (group.ArchiveComboWnds[pathIndex] == NULL)
+        continue;
       NWindows::NControl::CComboBox combo;
-      combo.Attach(GetItem(GetDynamicGroupArchiveComboId(groupIndex, pathIndex)));
+      combo.Attach(group.ArchiveComboWnds[pathIndex]);
       combo.GetText(path);
       path.Trim();
     }
@@ -1532,7 +1669,7 @@ void CCompressDialog::SyncItemOutputGroupFromControls(unsigned groupIndex)
 
 void CCompressDialog::SyncAllItemOutputGroupsFromControls()
 {
-  if (!IsMultiItemMode())
+  if (!IsSeparateItemMode())
     return;
   for (unsigned i = 0; i < _itemOutputGroups.Size(); i++)
     SyncItemOutputGroupFromControls(i);
@@ -1541,7 +1678,7 @@ void CCompressDialog::SyncAllItemOutputGroupsFromControls()
 
 void CCompressDialog::SetItemOutputGroupCount(unsigned groupIndex, unsigned count, bool syncFromControls)
 {
-  if (!IsMultiItemMode() || groupIndex >= _itemOutputGroups.Size())
+  if (!IsSeparateItemMode() || groupIndex >= _itemOutputGroups.Size())
     return;
 
   if (count < 1)
@@ -1580,7 +1717,7 @@ void CCompressDialog::SetItemOutputGroupCount(unsigned groupIndex, unsigned coun
 
 bool CCompressDialog::BrowseItemOutputPath(unsigned groupIndex, unsigned pathIndex)
 {
-  if (!IsMultiItemMode() || groupIndex >= _itemOutputGroups.Size() || pathIndex >= kNumOutputPathRows)
+  if (!IsSeparateItemMode() || groupIndex >= _itemOutputGroups.Size() || pathIndex >= kNumOutputPathRows)
     return false;
 
   SyncAllItemOutputGroupsFromControls();
@@ -1614,6 +1751,8 @@ bool CCompressDialog::BrowseItemOutputPath(unsigned groupIndex, unsigned pathInd
     SaveOptionsInMem();
     FormatChanged(true);
     UpdateExtraArcPathsForFormatChange(prevFormat, prevWasSFX);
+    Info.FormatIndex = (int)GetFormatIndex();
+    m_PrevFormat = Info.FormatIndex;
   }
 
   UpdateItemOutputGroupControls(groupIndex);
@@ -1626,7 +1765,7 @@ bool CCompressDialog::GetItemOutputGroupPaths(UStringVector &itemPaths, UStringV
 {
   itemPaths.Clear();
   paths.Clear();
-  if (!IsMultiItemMode() || _itemOutputGroups.IsEmpty())
+  if (!IsSeparateItemMode() || _itemOutputGroups.IsEmpty())
     return false;
 
   FOR_VECTOR (g, _itemOutputGroups)
@@ -1665,7 +1804,7 @@ bool CCompressDialog::GetItemArcPaths(UStringVector &itemPaths, UStringVector &p
 
 void CCompressDialog::RefreshArchivePathInfo()
 {
-  if (IsMultiItemMode())
+  if (IsSeparateItemMode())
   {
     if (!_itemOutputGroups.IsEmpty())
       SetItemText(IDT_COMPRESS_ARCHIVE_FOLDER, _itemOutputGroups[0].ItemPath);
@@ -1700,7 +1839,7 @@ void CCompressDialog::SyncPrimaryArcPathFromControl()
   else
     _outputArcPaths[0] = path;
 
-  if (IsMultiItemMode() && !_itemOutputGroups.IsEmpty())
+  if (IsSeparateItemMode() && !_itemOutputGroups.IsEmpty())
   {
     while (_itemOutputGroups[0].ArcPaths.IsEmpty())
       _itemOutputGroups[0].ArcPaths.Add(UString());
@@ -1726,7 +1865,7 @@ void CCompressDialog::SyncExtraArcPathsFromControls()
     _outputArcPaths[i] = path;
   }
 
-  if (IsMultiItemMode() && !_itemOutputGroups.IsEmpty())
+  if (IsSeparateItemMode() && !_itemOutputGroups.IsEmpty())
     _itemOutputGroups[0].ArcPaths = _outputArcPaths;
 }
 
@@ -1739,7 +1878,7 @@ void CCompressDialog::SetOutputPathCount(unsigned count, bool syncFromControls)
   if (count > maxCount)
     count = maxCount;
 
-  if (IsMultiItemMode())
+  if (IsSeparateItemMode())
   {
     SetItemOutputGroupCount(0, count, syncFromControls);
     return;
@@ -1777,7 +1916,7 @@ void CCompressDialog::SetOutputArcPaths(const UStringVector &paths)
   if (_outputArcPaths.Size() > Z7_ARRAY_SIZE(kArchivePathComboIds))
     _outputArcPaths.DeleteFrom(Z7_ARRAY_SIZE(kArchivePathComboIds));
 
-  if (IsMultiItemMode() && !_itemOutputGroups.IsEmpty())
+  if (IsSeparateItemMode() && !_itemOutputGroups.IsEmpty())
     _itemOutputGroups[0].ArcPaths = _outputArcPaths;
 
   SetOutputPathCount(_outputArcPaths.IsEmpty() ? 1 : (unsigned)_outputArcPaths.Size(), false);
@@ -1788,7 +1927,7 @@ bool CCompressDialog::GetOutputArcPaths(UStringVector &paths) const
 {
   paths.Clear();
 
-  if (IsMultiItemMode())
+  if (IsSeparateItemMode())
   {
     if (_itemOutputGroups.IsEmpty())
       return false;
@@ -1957,7 +2096,7 @@ void CCompressDialog::UpdateExtraArcPathsForFormatChange(int prevFormat, bool pr
 {
   if (prevFormat >= 0)
   {
-    if (IsMultiItemMode())
+    if (IsSeparateItemMode())
     {
       FOR_VECTOR (g, _itemOutputGroups)
         FOR_VECTOR (i, _itemOutputGroups[g].ArcPaths)
@@ -1965,12 +2104,19 @@ void CCompressDialog::UpdateExtraArcPathsForFormatChange(int prevFormat, bool pr
 
       if (!_itemOutputGroups.IsEmpty())
         _outputArcPaths = _itemOutputGroups[0].ArcPaths;
+
+      FOR_VECTOR (i, _singleOutputArcPaths)
+        UpdateArcPathToCurrentFormat(_singleOutputArcPaths[i], prevFormat, prevWasSFX);
     }
     else
     {
       if (_outputPathCount > 1)
-        for (unsigned i = 1; i < _outputPathCount; i++)
+        for (unsigned i = 1; i < _outputPathCount && i < _outputArcPaths.Size(); i++)
           UpdateArcPathToCurrentFormat(_outputArcPaths[i], prevFormat, prevWasSFX);
+
+      FOR_VECTOR (g, _itemOutputGroups)
+        FOR_VECTOR (i, _itemOutputGroups[g].ArcPaths)
+          UpdateItemArcPathToCurrentFormat(_itemOutputGroups[g].ArcPaths[i], prevFormat, prevWasSFX);
     }
   }
 
@@ -2195,7 +2341,7 @@ bool CCompressDialog::BrowseArchivePath(UString &path, bool allowFormatChange, b
 
 void CCompressDialog::OnButtonSetArchivePath(unsigned index)
 {
-  if (IsMultiItemMode())
+  if (IsSeparateItemMode())
   {
     BrowseItemOutputPath(0, index);
     return;
@@ -2371,10 +2517,10 @@ void CCompressDialog::OnOK()
 
   SaveOptionsInMem();
 
-  if (IsMultiItemMode())
+  if (IsSeparateItemMode())
     SyncAllItemOutputGroupsFromControls();
 
-  const bool separateItemMode = IsMultiItemMode();
+  const bool separateItemMode = IsSeparateItemMode();
   Info.SeparateItemArchives = separateItemMode;
 
   UStringVector outputArcPaths;
@@ -2395,7 +2541,7 @@ void CCompressDialog::OnOK()
     {
       FOR_VECTOR (i, outputItemPaths)
         FOR_VECTOR (k, outputItemPaths)
-          if (i != k && outputItemPaths[i] == outputItemPaths[k])
+          if (i != k && outputItemPaths[i].IsEqualTo_NoCase(outputItemPaths[k]))
           {
             MessageBoxError(L"Delete after compression is not supported when the same item is mapped to multiple outputs");
             return;
@@ -2599,7 +2745,7 @@ bool CCompressDialog::OnMessage(UINT message, WPARAM wParam, LPARAM lParam)
           _outputArcPaths.Add(path);
         else
           _outputArcPaths[0] = path;
-        if (IsMultiItemMode())
+        if (IsSeparateItemMode())
           m_ArchivePath.SetText(path);
         else
           SetArcPathFields(path);
@@ -2617,13 +2763,14 @@ bool CCompressDialog::OnCommand(unsigned code, unsigned itemID, LPARAM lParam)
 {
   if (code == CBN_SELCHANGE)
   {
-    if (IsMultiItemMode())
+    if (IsSeparateItemMode() && lParam != 0 && itemID == kDynamicOutputCountComboId)
     {
+      const HWND controlWnd = (HWND)lParam;
       for (unsigned groupIndex = 1; groupIndex < _itemOutputGroups.Size(); groupIndex++)
-        if (itemID == GetDynamicGroupCountComboId(groupIndex))
+        if (_itemOutputGroups[groupIndex].CountComboWnd == controlWnd)
         {
           NWindows::NControl::CComboBox countCombo;
-          countCombo.Attach(GetItem(itemID));
+          countCombo.Attach(controlWnd);
           const int select = countCombo.GetCurSel();
           if (select >= 0)
             SetItemOutputGroupCount(groupIndex, (unsigned)select + 1);
@@ -2643,7 +2790,7 @@ bool CCompressDialog::OnCommand(unsigned code, unsigned itemID, LPARAM lParam)
 
       case IDC_COMPRESS_ARCHIVE:
       {
-        if (IsMultiItemMode())
+        if (IsSeparateItemMode())
         {
           SyncPrimaryArcPathFromControl();
           return true;
@@ -2671,16 +2818,21 @@ bool CCompressDialog::OnCommand(unsigned code, unsigned itemID, LPARAM lParam)
       {
         const bool isSFX = IsSFX();
         const int prevFormat = m_PrevFormat;
-        if (IsMultiItemMode())
+        if (IsSeparateItemMode())
           SyncAllItemOutputGroupsFromControls();
         else
           SyncExtraArcPathsFromControls();
         SaveOptionsInMem();
         FormatChanged(true); // isChanged
-        if (!IsMultiItemMode())
+        if (!IsSeparateItemMode())
         {
           SetArchiveName2(isSFX);
           SyncPrimaryArcPathFromControl();
+        }
+        else
+        {
+          Info.FormatIndex = (int)GetFormatIndex();
+          m_PrevFormat = Info.FormatIndex;
         }
         UpdateExtraArcPathsForFormatChange(prevFormat, isSFX);
         return true;
@@ -2717,7 +2869,7 @@ bool CCompressDialog::OnCommand(unsigned code, unsigned itemID, LPARAM lParam)
         SetMemoryUsage();
         if (Get_ArcInfoEx().Flags_HashHandler())
         {
-          if (!IsMultiItemMode())
+          if (!IsSeparateItemMode())
           {
             SetArchiveName2(false);
             SyncPrimaryArcPathFromControl();
@@ -2793,7 +2945,7 @@ void CCompressDialog::CheckSFXNameChange()
   CheckSFXControlsEnable();
   if (isSFX != IsSFX())
   {
-    if (IsMultiItemMode())
+    if (IsSeparateItemMode())
       SyncAllItemOutputGroupsFromControls();
     else
     {

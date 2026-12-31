@@ -384,6 +384,8 @@ Memory usage for Decompressing:
 Delete files after compression
 4021
 &Count:
+4022
+Separate archive per item
 4040
 Store symbolic links
 Store hard links

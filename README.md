@@ -46,7 +46,10 @@ A interface de compressão foi ampliada para suportar cenários multi-saída e m
 
 #### Grupos independentes por item selecionado
 
-- quando o usuário seleciona mais de um arquivo ou pasta na GUI principal e clica em `Adicionar`, a janela de compressão abre um grupo por item selecionado
+- quando o usuário seleciona mais de um arquivo ou pasta na GUI principal e clica em `Adicionar`, o fluxo padrão de vários itens em um único arquivo compactado é preservado
+- o checkbox `Arquivo separado por item` (`Separate archive per item`) permite alternar explicitamente entre o modo de arquivo único e o modo de grupos independentes por item (até 64 itens selecionados)
+- ao alternar entre os modos, os caminhos e quantidades já preenchidos em cada modo são preservados
+- os controles dinâmicos de cada grupo são gerenciados diretamente por `HWND` com IDs fixos abaixo de `0xFFFF`, evitando colisão/overflow de IDs de 16 bits do Win32
 - cada grupo possui:
   - identificação do item de origem
   - campo `Quantidade`
@@ -54,7 +57,7 @@ A interface de compressão foi ampliada para suportar cenários multi-saída e m
 - exemplo:
   - `D:\DOWNLOADS\Download`
   - `D:\DOWNLOADS\teams-files-2026-03-19`
-  - a janela abre dois grupos independentes, um para cada item
+  - ao marcar `Arquivo separado por item`, a janela abre dois grupos independentes, um para cada item
 
 #### Layout dinâmico em tempo de execução
 
@@ -67,6 +70,7 @@ A interface de compressão foi ampliada para suportar cenários multi-saída e m
 - a primeira saída continua usando o caminho padrão sugerido
 - saídas extras não são preenchidas automaticamente
 - o sistema valida inconsistências entre caminhos antes de concluir a operação
+- deduplicação case-insensitive de caminhos selecionados e verificação do retorno de `MyGetFullPathName()` em `UpdateGUI.cpp`
 - mudanças de formato e SFX atualizam os nomes de forma segura sem preencher linhas vazias artificialmente
 
 #### Correções de nomes e extensões
@@ -115,6 +119,7 @@ O sistema de idiomas foi reorganizado para adotar `Lang\` na raiz do repositóri
 #### Entradas novas de tradução
 
 - `4021`: tradução de `Quantidade`
+- `4022`: tradução de `Arquivo separado por item`
 - bloco `2900`: extensão do conteúdo da janela `Sobre`
 
 #### Ajustes realizados
@@ -171,8 +176,8 @@ O desinstalador foi ajustado para melhorar a remoção dos arquivos do produto, 
 
 - limpeza explícita de arquivos temporários como `7-zip.dll.tmp`
 - tentativa de elevação administrativa quando necessário
-- descarregamento menos intrusivo da shell extension
-- remoção mais segura de DLLs em uso
+- descarregamento menos intrusivo da shell extension (incluindo permissões `PROCESS_VM_READ | PROCESS_VM_WRITE` no `OpenProcess` para maior confiabilidade de `CreateRemoteThread`)
+- remoção mais segura de DLLs em uso e preservação dos demais atributos ao limpar `FILE_ATTRIBUTE_READONLY`
 - preservação do Windows Explorer, evitando fechamento global das janelas e desaparecimento temporário da barra de tarefas
 
 #### Comportamento esperado
@@ -291,7 +296,10 @@ The compression interface was extended to support multi-output and multi-item wo
 
 #### Independent groups per selected item
 
-- when the user selects more than one file or folder in the main GUI and clicks `Add`, the compression window opens one group per selected item
+- when the user selects more than one file or folder in the main GUI and clicks `Add`, the default multi-item to single-archive workflow is preserved
+- the `Separate archive per item` checkbox explicitly toggles between single-archive mode and independent per-item groups (up to 64 selected items)
+- paths and counts configured in each mode are preserved when toggling between modes
+- dynamic group controls are tracked directly by `HWND` with fixed control IDs below `0xFFFF`, avoiding Win32 16-bit ID overflow/collisions
 - each group has:
   - source item identification
   - `Quantity`
@@ -299,7 +307,7 @@ The compression interface was extended to support multi-output and multi-item wo
 - example:
   - `D:\DOWNLOADS\Download`
   - `D:\DOWNLOADS\teams-files-2026-03-19`
-  - the dialog opens two independent groups, one for each item
+  - when `Separate archive per item` is checked, the dialog opens two independent groups, one for each item
 
 #### Dynamic runtime layout
 
@@ -312,6 +320,7 @@ The compression interface was extended to support multi-output and multi-item wo
 - the first output keeps using the suggested default path
 - extra outputs are not auto-filled
 - the system validates conflicting paths before completing the operation
+- case-insensitive deduplication of selected paths and checked `MyGetFullPathName()` return value in `UpdateGUI.cpp`
 - format and SFX changes update names safely without artificially filling empty lines
 
 #### Name and extension fixes
@@ -360,6 +369,7 @@ The language system was reorganized so that root `Lang\` becomes the primary sou
 #### New translation entries
 
 - `4021`: translation for `Quantity`
+- `4022`: translation for `Separate archive per item`
 - `2900` block: extended content for the About dialog
 
 #### Applied adjustments
@@ -416,8 +426,8 @@ The uninstaller was adjusted to improve product file removal, with special atten
 
 - explicit cleanup of temporary files such as `7-zip.dll.tmp`
 - administrative elevation attempt when needed
-- less intrusive shell extension unloading
-- safer removal of DLLs in use
+- less intrusive shell extension unloading (including `PROCESS_VM_READ | PROCESS_VM_WRITE` in `OpenProcess` for more reliable `CreateRemoteThread` execution)
+- safer removal of DLLs in use and preservation of unrelated file attributes when clearing `FILE_ATTRIBUTE_READONLY`
 - preserves Windows Explorer behavior, avoiding global window shutdown and temporary taskbar disappearance
 
 #### Expected behavior

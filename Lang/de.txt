@@ -384,6 +384,8 @@ Speicherbedarf beim Entpacken:
 Dateien nach Komprimierung löschen
 4021
 &Anzahl:
+4022
+Separates Archiv pro Element
 4040
 Symbolische Verknüpfungen speichern
 Harte Verknüpfungen speichern

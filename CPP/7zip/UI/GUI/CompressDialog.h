@@ -160,20 +160,43 @@ private:
     RECT Rect;
   };
 
+  static const unsigned kNumOutputPathRows = 5;
+  static const unsigned kMaxSeparateItemGroups = 64;
+
   struct CItemOutputGroup
   {
     UString ItemPath;
     UStringVector ArcPaths;
-  };
+    HWND ItemLabelWnd;
+    HWND CountLabelWnd;
+    HWND CountComboWnd;
+    HWND ArchiveLabelWnd;
+    HWND ArchiveComboWnds[kNumOutputPathRows];
+    HWND ArchiveButtonWnds[kNumOutputPathRows];
 
-  static const unsigned kNumOutputPathRows = 5;
+    CItemOutputGroup():
+        ItemLabelWnd(NULL),
+        CountLabelWnd(NULL),
+        CountComboWnd(NULL),
+        ArchiveLabelWnd(NULL)
+    {
+      for (unsigned i = 0; i < kNumOutputPathRows; i++)
+      {
+        ArchiveComboWnds[i] = NULL;
+        ArchiveButtonWnds[i] = NULL;
+      }
+    }
+  };
 
   bool _ramSize_Defined;
   bool _outputLayout_Inited;
+  bool _separateItemMode;
   UStringVector _outputArcPaths;
+  UStringVector _singleOutputArcPaths;
   CObjectVector<CItemOutputGroup> _itemOutputGroups;
   CRecordVector<CLayoutItem> _outputLayout_Items;
   unsigned _outputPathCount;
+  unsigned _singleOutputPathCount;
   int _outputPathRowStep;
   int _outputLayout_BaseWindowX;
   int _outputLayout_BaseWindowY;
@@ -185,6 +208,7 @@ private:
   RECT _outputTemplate_ArchiveLabelRect;
   RECT _outputTemplate_ArchiveComboRects[kNumOutputPathRows];
   RECT _outputTemplate_ArchiveButtonRects[kNumOutputPathRows];
+  UString _singleDirPrefix;
 
   NWindows::NControl::CComboBox m_ArchivePath;
   NWindows::NControl::CComboBox m_OutputPathCount;
@@ -377,7 +401,8 @@ public:
 
   void UpdatePasswordControl();
   bool IsShowPasswordChecked() const { return IsButtonCheckedBool(IDX_PASSWORD_SHOW); }
-  bool IsMultiItemMode() const { return Info.ItemPaths.Size() > 1; }
+  bool HasMultipleItems() const { return Info.ItemPaths.Size() > 1; }
+  bool IsSeparateItemMode() const { return _separateItemMode && HasMultipleItems(); }
 
   unsigned GetFormatIndex();
   void InitOutputPathLayout();
@@ -391,6 +416,7 @@ public:
   bool GetOutputArcPaths(UStringVector &paths) const;
   void InitItemOutputGroups();
   void CreateDynamicItemOutputControls();
+  void ShowDynamicItemOutputControls(bool show);
   void LayoutItemOutputGroups();
   void UpdateItemOutputGroupControls(unsigned groupIndex);
   void SyncItemOutputGroupFromControls(unsigned groupIndex);
@@ -399,6 +425,7 @@ public:
   bool GetItemOutputGroupPaths(UStringVector &itemPaths, UStringVector &paths) const;
   bool BrowseItemOutputPath(unsigned groupIndex, unsigned pathIndex);
   void UpdateSeparateItemModeControls();
+  void OnButtonSeparateItems();
   bool GetItemArcPaths(UStringVector &itemPaths, UStringVector &paths) const;
   void BuildItemArcPath(const UString &inputPath, UString &path);
   void UpdateItemArcPathToCurrentFormat(UString &path, int prevFormat, bool prevWasSFX);
@@ -453,10 +480,16 @@ public:
   CCompressDialog():
       _ramSize_Defined(false),
       _outputLayout_Inited(false),
+      _separateItemMode(false),
       _outputPathCount(1),
+      _singleOutputPathCount(1),
       _outputPathRowStep(0),
       _outputLayout_BaseWindowX(0),
-      _outputLayout_BaseWindowY(0)
+      _outputLayout_BaseWindowY(0),
+      _outputLayout_BaseControlsTop(0),
+      _outputGroupGapY(0),
+      _dictionaryCombo_left(0),
+      m_PrevFormat(-1)
       {}
 };
 

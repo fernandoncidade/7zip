@@ -384,6 +384,8 @@ Quantità memoria per decompressione:
 Elimina i file dopo la compressione
 4021
 &Conteggio:
+4022
+Archivio separato per elemento
 4040
 Memorizza collegamenti simbolici
 Memorizza collegamenti statici

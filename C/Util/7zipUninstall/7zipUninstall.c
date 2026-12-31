@@ -631,7 +631,10 @@ static BOOL DeleteFileOrScheduleForReboot(const WCHAR *s, WRes *winRes, BoolInt 
   if (attrib == INVALID_FILE_ATTRIBUTES)
     return TRUE;
   if (attrib & FILE_ATTRIBUTE_READONLY)
-    SetFileAttributesW(s, 0);
+  {
+    const DWORD newAttrib = attrib & ~(DWORD)FILE_ATTRIBUTE_READONLY;
+    SetFileAttributesW(s, newAttrib ? newAttrib : FILE_ATTRIBUTE_NORMAL);
+  }
   if (DeleteFileW(s))
     return TRUE;
   if (RemoveFileAfterReboot2(s))
@@ -711,7 +714,10 @@ static BoolInt UnloadModuleInProcess(DWORD processId, const WCHAR *moduleName)
   if (!remoteFreeLibrary)
     return False;
 
-  process = OpenProcess(PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION | PROCESS_VM_OPERATION, FALSE, processId);
+  process = OpenProcess(
+      PROCESS_CREATE_THREAD | PROCESS_QUERY_INFORMATION |
+      PROCESS_VM_OPERATION | PROCESS_VM_WRITE | PROCESS_VM_READ,
+      FALSE, processId);
   if (!process)
     return False;
 

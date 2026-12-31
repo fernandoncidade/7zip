@@ -453,6 +453,25 @@ function Sync-CustomLangEntries {
   foreach ($langFileName in $countTranslations.Keys) {
     Ensure-LangEntry -LangFile (Join-Path $langDir $langFileName) -Id "4021" -Value $countTranslations[$langFileName] -InsertBeforeId "4040"
   }
+
+  $separateItemTranslations = [ordered]@{
+    "en.ttt" = "Separate archive per item"
+    "pt-br.txt" = "Arquivo separado por item"
+    "pt.txt" = "Arquivo separado por item"
+    "es.txt" = "Archivo separado por elemento"
+    "fr.txt" = "Archive séparée par élément"
+    "de.txt" = "Separates Archiv pro Element"
+    "it.txt" = "Archivio separato per elemento"
+    "ja.txt" = "項目ごとに別書庫を作成"
+    "ko.txt" = "항목별로 별도 압축 파일 생성"
+    "ru.txt" = "Отдельный архив для каждого элемента"
+    "zh-cn.txt" = "每个项目单独压缩"
+    "zh-tw.txt" = "每個項目單獨壓縮"
+  }
+
+  foreach ($langFileName in $separateItemTranslations.Keys) {
+    Ensure-LangEntry -LangFile (Join-Path $langDir $langFileName) -Id "4022" -Value $separateItemTranslations[$langFileName] -InsertBeforeId "4040"
+  }
 }
 
 function Update-StagedArtifacts {

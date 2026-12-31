@@ -34,12 +34,11 @@ extern void AddMessageToString(UString &dest, const UString &src);
 
 UString HResultToMessage(HRESULT errorCode);
 
+extern void AddUniqueString(UStringVector &strings, const UString &srcString);
+
 static void AddUniquePath(UStringVector &paths, const UString &path)
 {
-  FOR_VECTOR (i, paths)
-    if (paths[i] == path)
-      return;
-  paths.Add(path);
+  AddUniqueString(paths, path);
 }
 
 static void PrepareWorkingDirForArchivePath(const UString &userArchivePath, CUpdateOptions &options)
@@ -50,7 +49,8 @@ static void PrepareWorkingDirForArchivePath(const UString &userArchivePath, CUpd
   if (workDirInfo.Mode != NWorkDir::NMode::kCurrent)
   {
     FString fullPath;
-    MyGetFullPathName(us2fs(userArchivePath), fullPath);
+    if (!MyGetFullPathName(us2fs(userArchivePath), fullPath))
+      return;
     FString namePart;
     options.WorkingDir = GetWorkDir(workDirInfo, fullPath, namePart);
     CreateComplexDir(options.WorkingDir);

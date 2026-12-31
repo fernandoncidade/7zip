@@ -384,6 +384,8 @@ Memoria usada para descomprimir:
 Borrar archivos después de la compresión
 4021
 &Cantidad:
+4022
+Archivo separado por elemento
 4040
 Almacenar enlaces simbólicos
 Almacenar enlaces físicos

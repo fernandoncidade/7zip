@@ -384,6 +384,8 @@ Mémoire pour la décompression :
 Supprimer les fichiers après compression
 4021
 &Nombre:
+4022
+Archive séparée par élément
 4040
 Enregistrer les liens symboliques
 Enregistrer les liens solides

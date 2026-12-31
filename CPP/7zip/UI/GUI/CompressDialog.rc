@@ -63,8 +63,8 @@ BEGIN
   LTEXT     "", IDT_COMPRESS_ARCHIVE_FOLDER, m + xArcFolderOffs, m, xc - xArcFolderOffs, 8
   LTEXT     "&Count:", IDT_COMPRESS_OUTPUT_PATHS_NUM, m, 20, xArcFolderOffs, 8
   COMBOBOX  IDC_COMPRESS_OUTPUT_PATHS_NUM, m + xArcFolderOffs, 18, 56, 80, MY_COMBO
-  CONTROL   "Map selected items to output archives", IDX_COMPRESS_SEPARATE_ITEMS, MY_CHECKBOX,
-            m + xArcFolderOffs + 122, 20, xc - xArcFolderOffs - 122, 10
+  CONTROL   "Separate archive per item", IDX_COMPRESS_SEPARATE_ITEMS, MY_CHECKBOX,
+            m + xArcFolderOffs + 68, 20, xc - xArcFolderOffs - 68, 10
 
   LTEXT    "&Archive:", IDT_COMPRESS_ARCHIVE, m, 41, xArcFolderOffs, 8
   COMBOBOX  IDC_COMPRESS_ARCHIVE, m + xArcFolderOffs, 39, xc - bxsDots - 12 - xArcFolderOffs, 126, MY_COMBO_WITH_EDIT
