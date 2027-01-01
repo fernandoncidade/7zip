@@ -50,6 +50,7 @@
       "command": "cmake",
       "args": [
         "-DACTION=build-run",
+        "-DCLEAN_AFTER_BUILD=ON",
         "-P",
         "${workspaceFolder}/cmake/7zip-installer-task.cmake"
       ],

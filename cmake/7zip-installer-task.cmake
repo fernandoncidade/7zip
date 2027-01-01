@@ -3,12 +3,15 @@ cmake_minimum_required(VERSION 3.21)
 # Refatoracao de .vscode/7zip-installer-task.ps1 para CMake script.
 # Uso:
 #   cmake -DACTION=build -P cmake/7zip-installer-task.cmake
+#   cmake -DACTION=build -DCLEAN_AFTER_BUILD=ON -P cmake/7zip-installer-task.cmake
 #   cmake -DACTION=run -P cmake/7zip-installer-task.cmake
 #   cmake -DACTION=build-run -P cmake/7zip-installer-task.cmake
+#   cmake -DACTION=build-run -DCLEAN_AFTER_BUILD=OFF -P cmake/7zip-installer-task.cmake
 #   cmake -DACTION=sync-lang -P cmake/7zip-installer-task.cmake
 #   cmake -DACTION=sync-version -P cmake/7zip-installer-task.cmake
 #
-# IMPORTANTE: passe sempre -DACTION=... ANTES de -P.
+# -DCLEAN_AFTER_BUILD=ON|OFF: padrao ON para build-run e OFF para build.
+# IMPORTANTE: passe sempre -DACTION=... e -DCLEAN_AFTER_BUILD=... ANTES de -P.
 
 if(NOT DEFINED ACTION OR ACTION STREQUAL "")
   set(ACTION "build-run")
@@ -34,6 +37,20 @@ endif()
 
 if(NOT DEFINED FORK_VERSION_FILE OR FORK_VERSION_FILE STREQUAL "")
   set(FORK_VERSION_FILE "${CMAKE_CURRENT_LIST_DIR}/fork-version.cmake")
+endif()
+
+if(NOT DEFINED CLEAN_SCRIPT OR CLEAN_SCRIPT STREQUAL "")
+  set(CLEAN_SCRIPT "${CMAKE_CURRENT_LIST_DIR}/limpar_arquivos_regenerados.cmake")
+else()
+  get_filename_component(CLEAN_SCRIPT "${CLEAN_SCRIPT}" ABSOLUTE)
+endif()
+
+if(NOT DEFINED CLEAN_AFTER_BUILD OR CLEAN_AFTER_BUILD STREQUAL "")
+  if(ACTION STREQUAL "build-run")
+    set(CLEAN_AFTER_BUILD ON)
+  else()
+    set(CLEAN_AFTER_BUILD OFF)
+  endif()
 endif()
 
 if(NOT EXISTS "${FORK_VERSION_FILE}")
@@ -900,8 +917,25 @@ function(run_installer)
   message(STATUS "[7zip Installer] Executando: ${_native_installer}")
 endfunction()
 
+function(clean_build_artifacts)
+  assert_path_exists("${CLEAN_SCRIPT}" "Script de limpeza")
+  message(STATUS "[7zip Installer] Limpando arquivos produzidos durante a compilacao...")
+
+  execute_process(
+    COMMAND "${CMAKE_COMMAND}" "-DREPO_ROOT=${REPO_ROOT}" -P "${CLEAN_SCRIPT}"
+    RESULT_VARIABLE _rc
+  )
+
+  if(NOT _rc EQUAL 0)
+    message(FATAL_ERROR "[7zip Installer] Falha ao limpar arquivos produzidos durante a compilacao (exit code ${_rc}).")
+  endif()
+endfunction()
+
 if(ACTION STREQUAL "build")
   build_installer()
+  if(CLEAN_AFTER_BUILD)
+    clean_build_artifacts()
+  endif()
 elseif(ACTION STREQUAL "run")
   run_installer()
 elseif(ACTION STREQUAL "sync-version")
@@ -916,4 +950,7 @@ elseif(ACTION STREQUAL "sync-lang")
 elseif(ACTION STREQUAL "build-run")
   build_installer()
   run_installer()
+  if(CLEAN_AFTER_BUILD)
+    clean_build_artifacts()
+  endif()
 endif()

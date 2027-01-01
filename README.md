@@ -267,7 +267,7 @@ O fluxo principal de build do instalador está no script:
 - `run`
   - executa o instalador já gerado
 - `build-run`
-  - sincroniza a versão, compila e executa
+  - sincroniza a versão, compila, executa o instalador e limpa os arquivos regenerados de compilação do projeto ao final (passe `-DCLEAN_AFTER_BUILD=OFF` para mantê-los)
 - `sync-lang`
   - normaliza e sincroniza os arquivos de idioma
 - `sync-version`
@@ -559,7 +559,7 @@ The main installer build flow is handled by:
 - `run`
   - runs the generated installer
 - `build-run`
-  - syncs version, builds, and runs
+  - syncs version, builds, launches the installer, and cleans regenerated build artifacts from the project at the end (pass `-DCLEAN_AFTER_BUILD=OFF` to keep them)
 - `sync-lang`
   - normalizes and synchronizes language files
 - `sync-version`
